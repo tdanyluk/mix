@@ -61,8 +61,9 @@ run dynamic-char 0000000001
 run word-array 0000000001
 ./mixcc -O1 test-mix/word-array.c > "$tmp/test-program.mixal"
 if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
-   ! grep -Eq ' LDA VALUES,1$' "$tmp/test-program.mixal"; then
-  echo "word-array: missing direct or indexed word access" >&2
+   ! grep -Eq ' LDA VALUES,1$' "$tmp/test-program.mixal" ||
+   ! grep -Eq ' MOVE .*\(3\)$' "$tmp/test-program.mixal"; then
+  echo "word-array: missing direct, indexed, or MOVE access" >&2
   exit 1
 fi
 run div-operands 0000000001

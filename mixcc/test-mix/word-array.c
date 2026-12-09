@@ -11,9 +11,13 @@ int change_index(void) {
 
 int local_arrays(void) {
   int a[3] = {4, 5, 6};
+  int b[3] = {-4, 8, 9};
   int i = 1;
   a[i] = a[0] + a[2];
-  return a[i];
+  int ok = a[i] == 10;
+  for (i = 0; i < 3; i = i + 1)
+    a[i] = b[i];
+  return ok && i == 3 && a[0] == -4 && a[2] == 9;
 }
 
 int main(void) {
@@ -24,7 +28,7 @@ int main(void) {
   index = 0;
   values[index] = change_index();
   chr(values[0] == 7 && values[1] == 7 &&
-      index == 2 && local_arrays() == 10, result);
+      index == 2 && local_arrays(), result);
   out(result, 19);
   return 0;
 }

@@ -1071,6 +1071,90 @@ static void branch_false(Node *node, int target) {
   branch_condition(node, target, false);
 }
 
+static Node *copy_loop_init(Node *init) {
+  if (!init)
+    return NULL;
+  if (init->kind == ND_BLOCK) {
+    Node *found = NULL;
+    for (Node *n = init->body; n; n = n->next) {
+      if (n->kind != ND_EXPR_STMT)
+        return NULL;
+      if (n->lhs->kind == ND_NULL_EXPR)
+        continue;
+      if (found)
+        return NULL;
+      found = n->lhs;
+    }
+    if (!found)
+      return NULL;
+    if (found->kind == ND_COMMA && found->lhs->kind == ND_MEMZERO)
+      found = found->rhs;
+    return found;
+  }
+  return init->kind == ND_EXPR_STMT ? init->lhs : NULL;
+}
+
+static bool copy_word_loop(Node *node) {
+  Node *init = copy_loop_init(node->init);
+  if (!init || init->kind != ND_ASSIGN || init->lhs->kind != ND_VAR)
+    return false;
+  add_type(init);
+  Node *initial = integer_operand(init->rhs);
+  Obj *index = init->lhs->var;
+  if (index->ty->kind != TY_INT || index->ty->is_unsigned ||
+      initial->kind != ND_NUM || initial->val != 0 || !node->cond || !node->inc)
+    return false;
+  add_type(node->cond);
+  add_type(node->inc);
+  Node *cond = node->cond;
+  Node *limit = cond->kind == ND_LT ? integer_operand(cond->rhs) : NULL;
+  Node *condition_index = cond->kind == ND_LT ? integer_operand(cond->lhs) : NULL;
+  if (!limit || condition_index->kind != ND_VAR || condition_index->var != index ||
+      limit->kind != ND_NUM || limit->val < 1 || limit->val > 63)
+    return false;
+  Node *inc = node->inc;
+  if (inc->kind != ND_ASSIGN || inc->lhs->kind != ND_VAR || inc->lhs->var != index)
+    return false;
+  Node *sum = integer_operand(inc->rhs);
+  if (sum->kind != ND_ADD)
+    return false;
+  Node *increment_index = integer_operand(sum->lhs);
+  if (increment_index->kind != ND_VAR || increment_index->var != index)
+    return false;
+  Node *step = integer_operand(sum->rhs);
+  if (step->kind != ND_NUM || step->val != 1)
+    return false;
+  Node *body = node->then;
+  if (body->kind == ND_BLOCK) {
+    body = body->body;
+    if (!body || body->next)
+      return false;
+  }
+  if (body->kind != ND_EXPR_STMT)
+    return false;
+  add_type(body->lhs);
+  Node *assign = body->lhs;
+  if (assign->kind != ND_ASSIGN)
+    return false;
+  Node *value = integer_operand(assign->rhs);
+  Obj *dest, *src;
+  Node *dest_index, *src_index;
+  if (!int_array_index(assign->lhs, &dest, &dest_index) ||
+      !int_array_index(value, &src, &src_index) || dest == src ||
+      dest_index->kind != ND_VAR || dest_index->var != index ||
+      src_index->kind != ND_VAR || src_index->var != index ||
+      limit->val > dest->ty->array_len || limit->val > src->ty->array_len)
+    return false;
+
+  stmt(node->init);
+  source_comment(code, body->tok);
+  emit("        ENT1 %s", object_operand(dest, body->tok, 0));
+  emit("        MOVE %s(%ld)", object_operand(src, body->tok, 0), limit->val);
+  load_constant(limit->val);
+  emit("        STA %s", object_operand(index, body->tok, 0));
+  return true;
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
@@ -1120,6 +1204,8 @@ static void stmt(Node *node) {
     return;
   }
   case ND_FOR: {
+    if (optimize && copy_word_loop(node))
+      return;
     int begin = label(), end = named_label(node->brk_label);
     int cont = named_label(node->cont_label);
     if (node->init)
