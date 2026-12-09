@@ -279,6 +279,16 @@ static Node *integer_operand(Node *node) {
   return node;
 }
 
+static bool fits_char(Node *node) {
+  if (node->ty->kind == TY_CHAR)
+    return true;
+  if (node->kind == ND_NUM)
+    return node->val >= 0 && node->val <= 63;
+  if (node->kind == ND_CAST && node->ty->kind == TY_INT)
+    return fits_char(node->lhs);
+  return false;
+}
+
 static void zero_object(Node *node) {
   Obj *v = node->var;
   for (int i = 0; i < (v->ty->size + 4) / 5; i++)
@@ -434,7 +444,7 @@ static void load(Type *ty, Token *tok) {
 
 static void store(Type *ty, Token *tok) {
   check_type(ty, tok);
-  if (ty->kind == TY_CHAR)
+  if (ty->kind == TY_CHAR && !optimize)
     narrow_char();
   emit("        STA TMPV");
   pop();
@@ -614,7 +624,6 @@ static void expr(Node *node) {
       int field;
       if (direct_char(node->lhs, &operand, &field)) {
         expr(node->rhs);
-        narrow_char();
         emit("        STA %s(%d:%d)", operand, field, field);
         return;
       }
@@ -633,7 +642,7 @@ static void expr(Node *node) {
     return;
   case ND_CAST:
     expr(node->lhs);
-    if (node->ty->kind == TY_CHAR)
+    if (node->ty->kind == TY_CHAR && (!optimize || !fits_char(node->lhs)))
       narrow_char();
     return;
   case ND_NEG:
