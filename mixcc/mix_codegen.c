@@ -227,16 +227,6 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   error_tok(tok, "external variable is not defined");
 }
 
-static char *direct_address(Node *node, int word) {
-  while (node->kind == ND_CAST && node->ty->kind == TY_PTR)
-    node = node->lhs;
-  if (node->kind == ND_ADDR && node->lhs->kind == ND_VAR)
-    return object_operand(node->lhs->var, node->tok, word);
-  if (node->kind == ND_VAR && node->var->ty->kind == TY_ARRAY)
-    return object_operand(node->var, node->tok, word);
-  return NULL;
-}
-
 static Node *strip_address_casts(Node *node) {
   while (node->kind == ND_CAST &&
          (node->ty->kind == TY_INT || node->ty->kind == TY_PTR) &&
@@ -246,10 +236,8 @@ static Node *strip_address_casts(Node *node) {
   return node;
 }
 
-static bool char_array_index(Node *node, Obj **array, Node **index) {
-  if (node->kind != ND_DEREF || node->ty->kind != TY_CHAR)
-    return false;
-  Node *sum = strip_address_casts(node->lhs);
+static bool char_array_sum(Node *node, Obj **array, Node **index) {
+  Node *sum = strip_address_casts(node);
   if (sum->kind != ND_ADD)
     return false;
   Node *base = strip_address_casts(sum->lhs);
@@ -264,6 +252,29 @@ static bool char_array_index(Node *node, Obj **array, Node **index) {
   *array = base->var;
   *index = offset;
   return true;
+}
+
+static bool char_array_index(Node *node, Obj **array, Node **index) {
+  return node->kind == ND_DEREF && node->ty->kind == TY_CHAR &&
+         char_array_sum(node->lhs, array, index);
+}
+
+static char *direct_address(Node *node, int word) {
+  while (node->kind == ND_CAST && node->ty->kind == TY_PTR)
+    node = node->lhs;
+  if (node->kind == ND_ADDR && node->lhs->kind == ND_VAR)
+    return object_operand(node->lhs->var, node->tok, word);
+  if (node->kind == ND_VAR && node->var->ty->kind == TY_ARRAY)
+    return object_operand(node->var, node->tok, word);
+  Obj *array;
+  Node *index;
+  bool indexed = node->kind == ND_ADDR ?
+                 char_array_index(node->lhs, &array, &index) :
+                 char_array_sum(node, &array, &index);
+  if (indexed && index->kind == ND_NUM && index->val >= 0 &&
+      index->val < array->ty->array_len && index->val % 5 == 0)
+    return object_operand(array, node->tok, word + index->val / 5);
+  return NULL;
 }
 
 static bool direct_char(Node *node, char **operand, int *field) {
