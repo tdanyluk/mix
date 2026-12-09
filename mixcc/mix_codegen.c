@@ -121,7 +121,10 @@ static char *constant(long value) {
 }
 
 static void load_constant(long value) {
-  emit("        LDA %s", constant(value));
+  if (optimize && value >= -4095 && value <= 4095)
+    emit("        ENTA %ld", value);
+  else
+    emit("        LDA %s", constant(value));
 }
 
 static void check_type(Type *ty, Token *tok) {

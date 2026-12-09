@@ -59,6 +59,13 @@ run direct-builtins 0000000001
 run reserved 0000000001
 run object-labels 0000000001
 run initializers 0000000001
+run immediate 0000000001
+./mixcc -O1 test-mix/immediate.c > "$tmp/test-program.mixal"
+if ! grep -q ' ENTA 4095$' "$tmp/test-program.mixal" ||
+   ! grep -q '^C4096 *CON 4096$' "$tmp/test-program.mixal"; then
+  echo "immediate: incorrect constant encoding at address limit" >&2
+  exit 1
+fi
 run leaf '0000000003
 0000000005'
 ./mixcc -O1 test-mix/leaf.c > "$tmp/test-program.mixal"
@@ -97,7 +104,8 @@ instructions=$(awk '/^\* BEGIN PROGRAM CODE$/ { inside = 1; next }
   inside && $1 !~ /^\*/ && $2 != "EQU" { count++ } END { print count }' "$tmp/test-program.mixal")
 if [ "$instructions" -gt 11 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
-   ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
+   ! grep -q ' ENTA 12$' "$tmp/test-program.mixal" ||
+   grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^BUFFER +ORIG \*\+14$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^N +ORIG \*\+1$' "$tmp/test-program.mixal" ||
    grep -Eq ' STZ N$' "$tmp/test-program.mixal" ||
