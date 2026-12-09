@@ -257,6 +257,22 @@ static void call(Node *node) {
     emit("        ENTA 0");
     return;
   }
+  if (!strcmp(fn->name, "num")) {
+    Type *p = fn->ty->params;
+    if (fn->is_definition || fn->ty->is_variadic ||
+        fn->ty->return_ty->kind != TY_INT || fn->ty->return_ty->is_unsigned ||
+        !p || p->kind != TY_PTR || p->next)
+      error_tok(node->tok, "num must be declared as int (pointer)");
+    if (!a || a->next)
+      error_tok(node->tok, "num requires an address");
+    expr(a);
+    byte_address_to_word(true);
+    emit("        LDA 0,1");
+    emit("        LDX 1,1");
+    emit("        NUM");
+    emit("        JOV FAIL");
+    return;
+  }
   if (!fn->is_definition)
     error_tok(node->tok, "function %s has no definition", fn->name);
   if (fn->ty->is_variadic)

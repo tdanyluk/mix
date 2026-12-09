@@ -11,4 +11,8 @@ void out(void *address, int device);
 /* The word-aligned buffer must hold two words (10 bytes). */
 void chr(int value, void *address);
 
+/* Read two word-aligned words (10 bytes). Each byte contributes its value
+   modulo 10; the first word supplies the sign. Overflow halts with MIX ERROR. */
+int num(void *address);
+
 #endif

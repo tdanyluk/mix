@@ -48,6 +48,9 @@ run bytes 0000000001
 run functions 0000000001
 run flow 0000000001
 run io 'B MIX TEST'
+run num 0000000001
+run num-overflow 'MIX ERROR'
+run num-unaligned 'MIX ERROR'
 run errors 'MIX ERROR'
 run stack 'MIX ERROR'
 run unaligned 'MIX ERROR'
@@ -57,4 +60,5 @@ reject oversize 'do not fit in MIX memory'
 reject global-init 'does not support global initializers'
 reject bad-constant 'division by zero in constant expression'
 reject bad-escape 'outside the MIX byte range'
+reject num-signature 'num must be declared as int (pointer)'
 echo "MIX tests passed"
