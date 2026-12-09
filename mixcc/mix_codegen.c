@@ -893,6 +893,53 @@ static void expr_discard(Node *node) {
   expr(node);
 }
 
+static void branch_false(Node *node, int target) {
+  add_type(node);
+  check_type(node->ty, node->tok);
+  if (node->kind == ND_LOGAND) {
+    branch_false(node->lhs, target);
+    branch_false(node->rhs, target);
+    return;
+  }
+  if (node->kind == ND_EQ || node->kind == ND_NE ||
+      node->kind == ND_LT || node->kind == ND_LE) {
+    Node *rhs = integer_operand(node->rhs);
+    if (rhs->kind == ND_NUM || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
+      for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
+        check_type(operand->ty, operand->tok);
+      check_type(rhs->ty, rhs->tok);
+      expr(node->lhs);
+      if (rhs->kind == ND_NUM && rhs->val == 0) {
+        char *jump = node->kind == ND_EQ ? "JANZ" : node->kind == ND_NE ? "JAZ" :
+                     node->kind == ND_LT ? "JANN" : "JAP";
+        emit("        %s L%d", jump, target);
+      } else {
+        char *operand = rhs->kind == ND_NUM ? constant(rhs->val) :
+                        object_operand(rhs->var, rhs->tok, 0);
+        char *jump = node->kind == ND_EQ ? "JNE" : node->kind == ND_NE ? "JE" :
+                     node->kind == ND_LT ? "JGE" : "JG";
+        emit("        CMPA %s", operand);
+        emit("        %s L%d", jump, target);
+      }
+      return;
+    }
+    Node *lhs = integer_operand(node->lhs);
+    if (lhs->kind == ND_NUM) {
+      for (Node *operand = node->lhs; operand != lhs; operand = operand->lhs)
+        check_type(operand->ty, operand->tok);
+      check_type(lhs->ty, lhs->tok);
+      expr(node->rhs);
+      char *jump = node->kind == ND_EQ ? "JNE" : node->kind == ND_NE ? "JE" :
+                   node->kind == ND_LT ? "JLE" : "JL";
+      emit("        CMPA %s", constant(lhs->val));
+      emit("        %s L%d", jump, target);
+      return;
+    }
+  }
+  expr(node);
+  emit("        JAZ L%d", target);
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
@@ -927,8 +974,12 @@ static void stmt(Node *node) {
     return;
   case ND_IF: {
     int otherwise = label(), end = label();
-    expr(node->cond);
-    emit("        JAZ L%d", otherwise);
+    if (optimize)
+      branch_false(node->cond, otherwise);
+    else {
+      expr(node->cond);
+      emit("        JAZ L%d", otherwise);
+    }
     stmt(node->then);
     emit("        JMP L%d", end);
     emit("L%d     NOP", otherwise);
@@ -944,8 +995,12 @@ static void stmt(Node *node) {
       stmt(node->init);
     emit("L%d     NOP", begin);
     if (node->cond) {
-      expr(node->cond);
-      emit("        JAZ L%d", end);
+      if (optimize)
+        branch_false(node->cond, end);
+      else {
+        expr(node->cond);
+        emit("        JAZ L%d", end);
+      }
     }
     stmt(node->then);
     emit("L%d     NOP", cont);
