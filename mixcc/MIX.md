@@ -44,6 +44,11 @@ does not validate input or check for overflow; use values from 0 to 32767.
 The emulator reads one 70-character terminal block and warns if it truncates
 a longer line.
 
+The first three Project Euler solutions can be built and run with
+`./euler-1.sh`, `./euler-2.sh`, and `./euler-3.sh`. Their answers are
+printed as ten decimal digits. The third example represents its input as
+base-10000 digits because it exceeds a MIX integer.
+
 The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
 (-1073741823 through 1073741823). A word is five bytes; `sizeof(int)` and

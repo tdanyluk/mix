@@ -155,6 +155,9 @@ run square 'N=
 N**2=0000000000' 0 examples/square.c
 run square 'N=
 N**2=1073676289' 32767 examples/square.c
+run euler-1 0000233168 '' examples/euler-1.c
+run euler-2 0004613732 '' examples/euler-2.c
+run euler-3 0000006857 '' examples/euler-3.c
 reject unsupported 'only unsigned char is supported'
 reject bad-device 'device must be a constant'
 reject oversize 'do not fit in MIX memory'
