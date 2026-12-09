@@ -34,6 +34,7 @@ static bool need_limit;
 static bool need_tmpa;
 static bool need_tmpv;
 static bool need_tmpr;
+static char *last_store;
 
 static bool uses_symbol(char *line, char *name) {
   size_t len = strlen(name);
@@ -59,6 +60,21 @@ static void emit(char *fmt, ...) {
   if (vsnprintf(line, (size_t)len + 1, fmt, ap) != len)
     error("formatting MIXAL instruction failed: %s", strerror(errno));
   va_end(ap);
+  if (optimize && last_store && !strncmp(line, "        LDA ", 12) &&
+      !strcmp(line + 12, last_store)) {
+    free(line);
+    return;
+  }
+  free(last_store);
+  last_store = NULL;
+  if (optimize && !strncmp(line, "        STA ", 12)) {
+    char *operand = line + 12;
+    if (*operand && strspn(operand, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == strlen(operand)) {
+      last_store = strdup(operand);
+      if (!last_store)
+        error("allocating MIXAL operand failed: %s", strerror(errno));
+    }
+  }
   need_fail |= uses_symbol(line, "FAIL");
   need_limit |= uses_symbol(line, "LIMIT");
   need_tmpa |= uses_symbol(line, "TMPA");

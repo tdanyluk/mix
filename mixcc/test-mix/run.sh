@@ -88,7 +88,7 @@ run square-constant 0000000144 '' examples/square-constant.c
 ./mixcc -O1 examples/square-constant.c > "$tmp/test-program.mixal"
 instructions=$(awk '/^START / { inside = 1 } /^LIMIT |^ *END / { inside = 0 }
   inside && $1 !~ /^\*/ && $2 != "EQU" { count++ } END { print count }' "$tmp/test-program.mixal")
-if [ "$instructions" -gt 14 ] ||
+if [ "$instructions" -gt 13 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^BUFFER +ORIG \*\+14$' "$tmp/test-program.mixal" ||
