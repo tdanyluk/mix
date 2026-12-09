@@ -142,6 +142,12 @@ static char *direct_address(Node *node, int word) {
   return NULL;
 }
 
+static void zero_object(Node *node) {
+  Obj *v = node->var;
+  for (int i = 0; i < (v->ty->size + 4) / 5; i++)
+    emit("        STZ %s", object_operand(v, node->tok, i));
+}
+
 static bool has_user_call(Node *node) {
   if (!node)
     return false;
@@ -316,7 +322,7 @@ static long device_value(Node *node) {
   return node->val;
 }
 
-static void call(Node *node) {
+static void call(Node *node, bool discard_result) {
   if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function)
     error_tok(node->tok, "indirect calls are not supported on MIX");
   Obj *fn = node->lhs->var;
@@ -341,7 +347,8 @@ static void call(Node *node) {
     emit("        %s %s(%d)", !strcmp(fn->name, "in") ? "IN" : "OUT",
          direct ? direct : "0,1", device);
     emit("L%d     JBUS L%d(%d)", after, after, device);
-    emit("        ENTA 0");
+    if (!discard_result)
+      emit("        ENTA 0");
     return;
   }
   if (!strcmp(fn->name, "chr")) {
@@ -368,7 +375,8 @@ static void call(Node *node) {
       emit("        STA 0,1");
       emit("        STX 1,1");
     }
-    emit("        ENTA 0");
+    if (!discard_result)
+      emit("        ENTA 0");
     return;
   }
   if (!strcmp(fn->name, "num")) {
@@ -419,9 +427,7 @@ static void expr(Node *node) {
     return;
   }
   if (node->kind == ND_MEMZERO) {
-    Obj *v = node->var;
-    for (int i = 0; i < (v->ty->size + 4) / 5; i++)
-      emit("        STZ %s", object_operand(v, node->tok, i));
+    zero_object(node);
     emit("        ENTA 0");
     return;
   }
@@ -507,7 +513,7 @@ static void expr(Node *node) {
     return;
   }
   case ND_FUNCALL:
-    call(node);
+    call(node, false);
     return;
   default:
     break;
@@ -569,6 +575,29 @@ static void expr(Node *node) {
   }
 }
 
+static void expr_discard(Node *node) {
+  if (node->kind == ND_NULL_EXPR)
+    return;
+  if (node->kind == ND_COMMA) {
+    expr_discard(node->lhs);
+    expr_discard(node->rhs);
+    return;
+  }
+  if (node->kind == ND_MEMZERO) {
+    zero_object(node);
+    return;
+  }
+  if (node->kind == ND_FUNCALL) {
+    add_type(node);
+    if (!node->ty)
+      error_tok(node->tok, "expression is not supported by the MIX target");
+    check_type(node->ty, node->tok);
+    call(node, true);
+    return;
+  }
+  expr(node);
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
@@ -579,7 +608,10 @@ static void stmt(Node *node) {
       stmt(n);
     return;
   case ND_EXPR_STMT:
-    expr(node->lhs);
+    if (optimize)
+      expr_discard(node->lhs);
+    else
+      expr(node->lhs);
     return;
   case ND_RETURN:
     if (static_frame) {
