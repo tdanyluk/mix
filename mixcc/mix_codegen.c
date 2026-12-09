@@ -1,0 +1,590 @@
+#include "chibicc.h"
+
+typedef struct Constant Constant;
+struct Constant {
+  Constant *next;
+  long value;
+  int id;
+};
+
+static FILE *code;
+static Constant *constants;
+static int next_id;
+static int return_label;
+static Obj *program;
+static HashMap labels;
+static int code_words;
+
+static void emit(char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(code, fmt, ap);
+  va_end(ap);
+  fputc('\n', code);
+  code_words++;
+}
+
+static int label(void) {
+  return ++next_id;
+}
+
+static int named_label(char *name) {
+  int *id = hashmap_get(&labels, name);
+  if (!id) {
+    id = calloc(1, sizeof(*id));
+    *id = label();
+    hashmap_put(&labels, name, id);
+  }
+  return *id;
+}
+
+static int constant(long value) {
+  if (value < -1073741823L || value > 1073741823L)
+    error("MIX integer constant out of range: %ld", value);
+  for (Constant *c = constants; c; c = c->next)
+    if (c->value == value)
+      return c->id;
+  Constant *c = calloc(1, sizeof(*c));
+  c->value = value;
+  c->id = label();
+  c->next = constants;
+  constants = c;
+  return c->id;
+}
+
+static void load_constant(long value) {
+  emit("        LDA C%d", constant(value));
+}
+
+static void check_type(Type *ty, Token *tok) {
+  switch (ty->kind) {
+  case TY_VOID:
+  case TY_CHAR:
+    return;
+  case TY_INT:
+    if (!ty->is_unsigned)
+      return;
+    break;
+  case TY_PTR:
+    if (ty->base->kind == TY_FUNC)
+      break;
+    check_type(ty->base, tok);
+    return;
+  case TY_ARRAY:
+    if (ty->array_len < 0)
+      break;
+    check_type(ty->base, tok);
+    return;
+  default:
+    break;
+  }
+  error_tok(tok, "type is not supported by the MIX target");
+}
+
+static void push(void) {
+  emit("        CMP6 LIMIT");
+  emit("        JLE FAIL");
+  emit("        STA 0,6");
+  emit("        DEC6 1");
+}
+
+static void pop(void) {
+  emit("        INC6 1");
+  emit("        LDA 0,6");
+}
+
+static void expr(Node *node);
+static void stmt(Node *node);
+
+static void byte_address_to_word(bool aligned) {
+  emit("        STA TMPA");
+  emit("        LDX TMPA");
+  emit("        ENTA 0");
+  emit("        DIV C%d", constant(5));
+  emit("        JOV FAIL");
+  if (aligned)
+    emit("        JXNZ FAIL");
+  emit("        STA TMPA");
+  emit("        LD1 TMPA");
+}
+
+static void byte_field(int id) {
+  emit("        STX TMPR");
+  emit("        LDA TMPR");
+  emit("        INCA 1");
+  emit("        MUL C%d", constant(9));
+  emit("        STX TMPR");
+  emit("        LDA TMPR");
+  emit("        STA B%d(4:4)", id);
+}
+
+static void narrow_char(void) {
+  int done = label();
+  emit("        STA TMPA");
+  emit("        LDX TMPA");
+  emit("        SRA 5");
+  emit("        DIV C%d", constant(64));
+  emit("        STX TMPA");
+  emit("        LDA TMPA");
+  emit("        JANN L%d", done);
+  emit("        ADD C%d", constant(64));
+  emit("L%d     NOP", done);
+}
+
+static void address(Node *node) {
+  switch (node->kind) {
+  case ND_VAR:
+    if (node->var->is_function)
+      error_tok(node->tok, "function pointers are not supported");
+    check_type(node->var->ty, node->tok);
+    if (!node->var->is_local && node->var->init_data)
+      error_tok(node->tok, "initialized data and string literals are not supported");
+    if (node->var->is_local)
+      emit("        ENT1 %d,5", node->var->offset);
+    else if (node->var->is_definition)
+      emit("        ENT1 D%d", node->var->offset);
+    else
+      error_tok(node->tok, "external variable is not defined");
+    emit("        ST1 TMPA");
+    emit("        LDA TMPA");
+    emit("        MUL C%d", constant(5));
+    emit("        STX TMPA");
+    emit("        LDA TMPA");
+    return;
+  case ND_DEREF:
+    expr(node->lhs);
+    return;
+  case ND_COMMA:
+    expr(node->lhs);
+    address(node->rhs);
+    return;
+  default:
+    error_tok(node->tok, "unsupported lvalue on MIX");
+  }
+}
+
+static void load(Type *ty, Token *tok) {
+  check_type(ty, tok);
+  if (ty->kind == TY_ARRAY)
+    return;
+  if (ty->kind == TY_CHAR) {
+    int id = label();
+    byte_address_to_word(false);
+    byte_field(id);
+    emit("B%d     LDA 0,1(1:1)", id);
+  } else {
+    byte_address_to_word(true);
+    emit("        LDA 0,1");
+  }
+}
+
+static void store(Type *ty, Token *tok) {
+  check_type(ty, tok);
+  if (ty->kind == TY_CHAR)
+    narrow_char();
+  emit("        STA TMPV");
+  pop();
+  byte_address_to_word(ty->kind != TY_CHAR);
+  if (ty->kind == TY_CHAR) {
+    int id = label();
+    byte_field(id);
+    emit("        LDA TMPV");
+    emit("B%d     STA 0,1(1:1)", id);
+  } else {
+    emit("        LDA TMPV");
+    emit("        STA 0,1");
+  }
+}
+
+static void comparison(char *jump) {
+  int yes = label(), end = label();
+  emit("        CMPA TMPV");
+  emit("        %s L%d", jump, yes);
+  emit("        ENTA 0");
+  emit("        JMP L%d", end);
+  emit("L%d     ENTA 1", yes);
+  emit("L%d     NOP", end);
+}
+
+static long device_value(Node *node) {
+  while (node->kind == ND_CAST)
+    node = node->lhs;
+  if (node->kind != ND_NUM || node->val < 16 || node->val > 19)
+    error_tok(node->tok, "MIX device must be a constant from 16 to 19");
+  return node->val;
+}
+
+static void call(Node *node) {
+  if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function)
+    error_tok(node->tok, "indirect calls are not supported on MIX");
+  Obj *fn = node->lhs->var;
+  Node *a = node->args;
+  if (!strcmp(fn->name, "in") || !strcmp(fn->name, "out")) {
+    Type *p = fn->ty->params;
+    if (fn->is_definition || fn->ty->is_variadic ||
+        fn->ty->return_ty->kind != TY_VOID || !p || p->kind != TY_PTR ||
+        !p->next || p->next->kind != TY_INT || p->next->is_unsigned ||
+        p->next->next)
+      error_tok(node->tok, "in/out must be declared as void (pointer, int)");
+    if (!a || !a->next || a->next->next)
+      error_tok(node->tok, "in/out require an address and device");
+    int device = device_value(a->next);
+    int before = label(), after = label();
+    expr(a);
+    byte_address_to_word(true);
+    emit("L%d     JBUS L%d(%d)", before, before, device);
+    emit("        %s 0,1(%d)", !strcmp(fn->name, "in") ? "IN" : "OUT", device);
+    emit("L%d     JBUS L%d(%d)", after, after, device);
+    emit("        ENTA 0");
+    return;
+  }
+  if (!strcmp(fn->name, "chr")) {
+    Type *p = fn->ty->params;
+    if (fn->is_definition || fn->ty->is_variadic ||
+        fn->ty->return_ty->kind != TY_VOID || !p || p->kind != TY_INT ||
+        p->is_unsigned || !p->next || p->next->kind != TY_PTR || p->next->next)
+      error_tok(node->tok, "chr must be declared as void (int, pointer)");
+    if (!a || !a->next || a->next->next)
+      error_tok(node->tok, "chr requires a value and address");
+    expr(a);
+    push();
+    expr(a->next);
+    byte_address_to_word(true);
+    pop();
+    emit("        CHAR");
+    emit("        STA 0,1");
+    emit("        STX 1,1");
+    emit("        ENTA 0");
+    return;
+  }
+  if (!fn->is_definition)
+    error_tok(node->tok, "function %s has no definition", fn->name);
+  if (fn->ty->is_variadic)
+    error_tok(node->tok, "variadic functions are not supported");
+  int n = 0;
+  for (; a; a = a->next) {
+    expr(a);
+    push();
+    n++;
+  }
+  emit("        JMP F%d", fn->offset);
+  if (n)
+    emit("        INC6 %d", n);
+}
+
+static void expr(Node *node) {
+  if (node->kind == ND_COMMA) {
+    expr(node->lhs);
+    expr(node->rhs);
+    return;
+  }
+  if (node->kind == ND_NULL_EXPR) {
+    emit("        ENTA 0");
+    return;
+  }
+  if (node->kind == ND_MEMZERO) {
+    Obj *v = node->var;
+    for (int i = 0; i < (v->ty->size + 4) / 5; i++)
+      emit("        STZ %d,5", v->offset + i);
+    emit("        ENTA 0");
+    return;
+  }
+  add_type(node);
+  if (!node->ty)
+    error_tok(node->tok, "expression is not supported by the MIX target");
+  check_type(node->ty, node->tok);
+  switch (node->kind) {
+  case ND_NUM:
+    if (node->val < -1073741823LL || node->val > 1073741823LL)
+      error_tok(node->tok, "integer literal out of MIX range");
+    load_constant(node->val);
+    return;
+  case ND_VAR:
+  case ND_DEREF:
+    address(node);
+    load(node->ty, node->tok);
+    return;
+  case ND_ADDR:
+    address(node->lhs);
+    return;
+  case ND_ASSIGN:
+    address(node->lhs);
+    push();
+    expr(node->rhs);
+    store(node->ty, node->tok);
+    return;
+  case ND_CAST:
+    expr(node->lhs);
+    if (node->ty->kind == TY_CHAR)
+      narrow_char();
+    return;
+  case ND_NEG:
+    expr(node->lhs);
+    emit("        STA TMPV");
+    emit("        LDAN TMPV");
+    return;
+  case ND_NOT: {
+    int yes = label(), end = label();
+    expr(node->lhs);
+    emit("        JAZ L%d", yes);
+    emit("        ENTA 0");
+    emit("        JMP L%d", end);
+    emit("L%d     ENTA 1", yes);
+    emit("L%d     NOP", end);
+    return;
+  }
+  case ND_LOGAND:
+  case ND_LOGOR: {
+    int decisive = label(), end = label();
+    char *jump = node->kind == ND_LOGAND ? "JAZ" : "JANZ";
+    expr(node->lhs);
+    emit("        %s L%d", jump, decisive);
+    expr(node->rhs);
+    emit("        %s L%d", jump, decisive);
+    emit("        ENTA %d", node->kind == ND_LOGAND);
+    emit("        JMP L%d", end);
+    emit("L%d     ENTA %d", decisive, node->kind == ND_LOGOR);
+    emit("L%d     NOP", end);
+    return;
+  }
+  case ND_COND: {
+    int otherwise = label(), end = label();
+    expr(node->cond);
+    emit("        JAZ L%d", otherwise);
+    expr(node->then);
+    emit("        JMP L%d", end);
+    emit("L%d     NOP", otherwise);
+    expr(node->els);
+    emit("L%d     NOP", end);
+    return;
+  }
+  case ND_FUNCALL:
+    call(node);
+    return;
+  default:
+    break;
+  }
+
+  switch (node->kind) {
+  case ND_ADD: case ND_SUB: case ND_MUL: case ND_DIV: case ND_MOD:
+  case ND_EQ: case ND_NE: case ND_LT: case ND_LE:
+    break;
+  default:
+    error_tok(node->tok, "expression is not supported by the MIX target");
+  }
+  expr(node->lhs);
+  push();
+  expr(node->rhs);
+  emit("        STA TMPV");
+  pop();
+  switch (node->kind) {
+  case ND_ADD: emit("        ADD TMPV"); break;
+  case ND_SUB: emit("        SUB TMPV"); break;
+  case ND_MUL:
+    emit("        MUL TMPV");
+    emit("        STX TMPV");
+    emit("        LDA TMPV");
+    break;
+  case ND_DIV:
+  case ND_MOD:
+    emit("        STA TMPA");
+    emit("        LDA TMPV");
+    emit("        JAZ FAIL");
+    emit("        LDX TMPA");
+    emit("        LDA TMPA");
+    emit("        SRA 5");
+    emit("        DIV TMPV");
+    emit("        JOV FAIL");
+    if (node->kind == ND_MOD) {
+      emit("        STX TMPA");
+      emit("        LDA TMPA");
+    }
+    break;
+  case ND_EQ: comparison("JE"); break;
+  case ND_NE: comparison("JNE"); break;
+  case ND_LT: comparison("JL"); break;
+  case ND_LE: comparison("JLE"); break;
+  default: unreachable();
+  }
+}
+
+static void stmt(Node *node) {
+  switch (node->kind) {
+  case ND_BLOCK:
+    for (Node *n = node->body; n; n = n->next)
+      stmt(n);
+    return;
+  case ND_EXPR_STMT:
+    expr(node->lhs);
+    return;
+  case ND_RETURN:
+    if (node->lhs)
+      expr(node->lhs);
+    else
+      emit("        ENTA 0");
+    emit("        JMP L%d", return_label);
+    return;
+  case ND_IF: {
+    int otherwise = label(), end = label();
+    expr(node->cond);
+    emit("        JAZ L%d", otherwise);
+    stmt(node->then);
+    emit("        JMP L%d", end);
+    emit("L%d     NOP", otherwise);
+    if (node->els)
+      stmt(node->els);
+    emit("L%d     NOP", end);
+    return;
+  }
+  case ND_FOR: {
+    int begin = label(), end = named_label(node->brk_label);
+    int cont = named_label(node->cont_label);
+    if (node->init)
+      stmt(node->init);
+    emit("L%d     NOP", begin);
+    if (node->cond) {
+      expr(node->cond);
+      emit("        JAZ L%d", end);
+    }
+    stmt(node->then);
+    emit("L%d     NOP", cont);
+    if (node->inc)
+      expr(node->inc);
+    emit("        JMP L%d", begin);
+    emit("L%d     NOP", end);
+    return;
+  }
+  case ND_DO: {
+    int begin = label(), end = named_label(node->brk_label);
+    int cont = named_label(node->cont_label);
+    emit("L%d     NOP", begin);
+    stmt(node->then);
+    emit("L%d     NOP", cont);
+    expr(node->cond);
+    emit("        JANZ L%d", begin);
+    emit("L%d     NOP", end);
+    return;
+  }
+  case ND_GOTO:
+    emit("        JMP L%d", named_label(node->unique_label));
+    return;
+  case ND_LABEL:
+    emit("L%d     NOP", named_label(node->unique_label));
+    stmt(node->lhs);
+    return;
+  default:
+    error_tok(node->tok, "statement is not supported by the MIX target");
+  }
+}
+
+static void function(Obj *fn) {
+  check_type(fn->ty->return_ty, fn->tok);
+  if (fn->ty->is_variadic)
+    error_tok(fn->tok, "variadic functions are not supported");
+  int words = 0, nparams = 0;
+  for (Obj *v = fn->locals; v; v = v->next) {
+    if (v == fn->alloca_bottom)
+      continue;
+    check_type(v->ty, v->tok ? v->tok : fn->tok);
+    words += (v->ty->size + 4) / 5;
+    v->offset = -words;
+  }
+  for (Obj *p = fn->params; p; p = p->next)
+    nparams++;
+  if (words > 3990 || nparams > 3990)
+    error_tok(fn->tok, "function frame is too large for MIX");
+  return_label = label();
+  emit("F%d     ENT1 -%d,6", fn->offset, words + 2);
+  emit("        CMP1 LIMIT");
+  emit("        JLE FAIL");
+  emit("        STZ 0,6");
+  emit("        STJ 0,6");
+  emit("        DEC6 1");
+  emit("        ST5 0,6");
+  emit("        ENT5 0,6");
+  emit("        DEC6 %d", words + 1);
+  emit("        CMP6 LIMIT");
+  emit("        JLE FAIL");
+  int i = 0;
+  for (Obj *p = fn->params; p; p = p->next, i++) {
+    emit("        LDA %d,5", nparams + 1 - i);
+    if (p->ty->kind == TY_CHAR) {
+      emit("        STZ %d,5", p->offset);
+      emit("        STA %d,5(1:1)", p->offset);
+    } else {
+      emit("        STA %d,5", p->offset);
+    }
+  }
+  stmt(fn->body);
+  emit("        ENTA 0");
+  emit("L%d     ENT6 0,5", return_label);
+  emit("        LD1 1,5(0:2)");
+  emit("        LD5 0,5");
+  emit("        INC6 1");
+  emit("        JSJ 0,1");
+}
+
+void mix_codegen(Obj *prog, FILE *out) {
+  program = prog;
+  Obj *main_fn = NULL;
+  for (Obj *v = program; v; v = v->next) {
+    v->offset = label();
+    if (v->is_function && v->is_definition && !strcmp(v->name, "main"))
+      main_fn = v;
+  }
+  if (!main_fn || main_fn->params)
+    error("MIX program requires main(void)");
+
+  char *body = NULL;
+  size_t len = 0;
+  code = open_memstream(&body, &len);
+  if (!code)
+    error("open_memstream: %s", strerror(errno));
+  emit("START   ENT6 3999");
+  emit("        ENT5 0");
+  emit("        JMP F%d", main_fn->offset);
+  emit("        HLT");
+  for (Obj *fn = program; fn; fn = fn->next)
+    if (fn->is_function && fn->is_definition)
+      function(fn);
+  emit("FAIL    OUT MESSAGE(19)");
+  emit("        HLT");
+  emit("LIMIT   CON *");
+  if (fclose(code))
+    error("closing code buffer: %s", strerror(errno));
+
+  int image_words = 17 + code_words;
+  for (Constant *c = constants; c; c = c->next)
+    image_words++;
+  for (Obj *v = program; v; v = v->next) {
+    if (v->is_function || !v->is_definition || v->init_data)
+      continue;
+    check_type(v->ty, v->tok);
+    int words = (v->ty->size + 4) / 5;
+    if (words < 1 || words > 3990)
+      error_tok(v->tok, "global object is too large for MIX");
+    image_words += words;
+  }
+  if (image_words >= 3999)
+    error("program and static data do not fit in MIX memory");
+
+  fprintf(out, "        ORIG 0\n");
+  fprintf(out, "TMPA    CON 0\nTMPV    CON 0\nTMPR    CON 0\n");
+  fprintf(out, "MESSAGE ALF MIX E\n        ALF RROR \n");
+  for (int i = 0; i < 12; i++)
+    fprintf(out, "        CON 0\n");
+  for (Constant *c = constants; c; c = c->next)
+    fprintf(out, "C%d      CON %ld\n", c->id, c->value);
+  for (Obj *v = program; v; v = v->next) {
+    if (v->is_function || !v->is_definition || v->init_data)
+      continue;
+    int words = (v->ty->size + 4) / 5;
+    fprintf(out, "D%d      CON 0\n", v->offset);
+    for (int i = 1; i < words; i++)
+      fprintf(out, "        CON 0\n");
+  }
+  if (fwrite(body, 1, len, out) != len)
+    error("writing MIXAL output failed");
+  fprintf(out, "        END START\n");
+  free(body);
+}

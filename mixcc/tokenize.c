@@ -324,10 +324,31 @@ static Token *read_char_literal(char *start, char *quote, Type *ty) {
     error_at(start, "unclosed char literal");
 
   int c;
+#ifdef MIX_TARGET
+  bool numeric_escape = *p == '\\' &&
+    (p[1] == 'x' || ('0' <= p[1] && p[1] <= '7'));
+#endif
   if (*p == '\\')
     c = read_escaped_char(&p, p + 1);
   else
     c = decode_utf8(&p, p);
+
+#ifdef MIX_TARGET
+  if (start != quote)
+    error_at(start, "wide character literals are not supported on MIX");
+  if (numeric_escape) {
+    if (c < 0 || c > 63)
+      error_at(start, "numeric character escape is outside the MIX byte range");
+  } else if (c != 0) {
+    char *mix_chars = " ABCDEFGHI~JKLMNOPQR[#STUVWXYZ0123456789.,()+-*/=$<>@;:'";
+    if (c >= 'a' && c <= 'z')
+      c -= 'a' - 'A';
+    char *ch = c < 128 ? strchr(mix_chars, c) : NULL;
+    if (!ch)
+      error_at(start, "character is not in the MIX character set");
+    c = ch - mix_chars;
+  }
+#endif
 
   char *end = strchr(p, '\'');
   if (!end)

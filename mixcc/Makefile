@@ -1,7 +1,21 @@
 CFLAGS=-std=c11 -g -fno-common -Wall -Wno-switch
+.DEFAULT_GOAL := chibicc
 
-SRCS=$(wildcard *.c)
+SRCS=$(filter-out mix_driver.c mix_codegen.c,$(wildcard *.c))
 OBJS=$(SRCS:.c=.o)
+
+MIX_SRCS=strings.c tokenize.c hashmap.c type.c parse.c preprocess.c unicode.c mix_driver.c mix_codegen.c
+MIX_OBJS=$(MIX_SRCS:%.c=mix-build/%.o)
+
+mixcc: $(MIX_OBJS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+mix-build/%.o: %.c chibicc.h
+	mkdir -p mix-build
+	$(CC) $(CFLAGS) -DMIX_TARGET -c -o $@ $<
+
+test-mix: mixcc
+	CXX="$(CXX)" sh test-mix/run.sh
 
 TEST_SRCS=$(wildcard test/*.c)
 TESTS=$(TEST_SRCS:.c=.exe)
@@ -47,4 +61,4 @@ clean:
 	rm -rf chibicc tmp* $(TESTS) test/*.s test/*.exe stage2
 	find * -type f '(' -name '*~' -o -name '*.o' ')' -exec rm {} ';'
 
-.PHONY: test clean test-stage2
+.PHONY: test clean test-stage2 test-mix

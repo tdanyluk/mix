@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+mkdir -p test-mix/tmp
+tmp=test-mix/tmp
+cleanup() {
+  rm -f "$tmp/test-emulator" "$tmp/test-program.mixal" "$tmp/test-output" \
+    "$tmp/test-error" "$tmp/test-expected"
+}
+trap cleanup 0
+${CXX:-c++} -std=c++17 -O2 ../mix.cc -o "$tmp/test-emulator"
+
+run() {
+  name=$1
+  expected=$2
+  ./mixcc "test-mix/$name.c" > "$tmp/test-program.mixal"
+  printf 'A MIX TEST\n' |
+    timeout 10 "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
+  if [ -s "$tmp/test-error" ]; then
+    cat "$tmp/test-error" >&2
+    exit 1
+  fi
+  printf '%s\n' "$expected" > "$tmp/test-expected"
+  if ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+    echo "$name: unexpected output" >&2
+    cat "$tmp/test-output" >&2
+    exit 1
+  fi
+}
+
+reject() {
+  name=$1
+  message=$2
+  if ./mixcc "test-mix/$name.c" > "$tmp/test-output" 2> "$tmp/test-error"; then
+    echo "$name: compilation unexpectedly succeeded" >&2
+    exit 1
+  fi
+  if [ -s "$tmp/test-output" ] || ! grep -q "$message" "$tmp/test-error"; then
+    echo "$name: missing diagnostic or partial output" >&2
+    cat "$tmp/test-error" >&2
+    exit 1
+  fi
+}
+
+run example 0000000034
+run bytes 0000000001
+run functions 0000000001
+run flow 0000000001
+run io 'B MIX TEST'
+run errors 'MIX ERROR'
+run stack 'MIX ERROR'
+run unaligned 'MIX ERROR'
+reject unsupported 'only unsigned char is supported'
+reject bad-device 'device must be a constant'
+reject oversize 'do not fit in MIX memory'
+reject global-init 'does not support global initializers'
+reject bad-constant 'division by zero in constant expression'
+reject bad-escape 'outside the MIX byte range'
+echo "MIX tests passed"

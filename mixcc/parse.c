@@ -218,14 +218,22 @@ static Node *new_num(int64_t val, Token *tok) {
 static Node *new_long(int64_t val, Token *tok) {
   Node *node = new_node(ND_NUM, tok);
   node->val = val;
+#ifdef MIX_TARGET
+  node->ty = ty_int;
+#else
   node->ty = ty_long;
+#endif
   return node;
 }
 
 static Node *new_ulong(long val, Token *tok) {
   Node *node = new_node(ND_NUM, tok);
   node->val = val;
+#ifdef MIX_TARGET
+  node->ty = ty_int;
+#else
   node->ty = ty_ulong;
+#endif
   return node;
 }
 
@@ -302,6 +310,9 @@ static Obj *new_var(char *name, Type *ty) {
   Obj *var = calloc(1, sizeof(Obj));
   var->name = name;
   var->ty = ty;
+#ifdef MIX_TARGET
+  var->tok = ty->name ? ty->name : ty->name_pos;
+#endif
   var->align = ty->align;
   push_scope(name)->var = var;
   return var;
@@ -648,7 +659,15 @@ static Type *array_dimensions(Token **rest, Token *tok, Type *ty) {
 
   if (ty->kind == TY_VLA || !is_const_expr(expr))
     return vla_of(ty, expr);
+#ifdef MIX_TARGET
+  int64_t len = eval(expr);
+  if (len <= 0 || len > 20000 ||
+      (ty->size > 0 && len > 20000 / ty->size))
+    error_tok(expr->tok, "array is too large or has an invalid size for MIX");
+  return array_of(ty, len);
+#else
   return array_of(ty, eval(expr));
+#endif
 }
 
 // type-suffix = "(" func-params
@@ -861,7 +880,11 @@ static Node *declaration(Token **rest, Token *tok, Type *basety, VarAttr *attr) 
       Obj *var = new_anon_gvar(ty);
       push_scope(get_ident(ty->name))->var = var;
       if (equal(tok, "="))
+#ifdef MIX_TARGET
+        error_tok(tok, "MIX target does not support global initializers");
+#else
         gvar_initializer(&tok, tok->next, var);
+#endif
       continue;
     }
 
@@ -1829,6 +1852,14 @@ static int64_t eval(Node *node) {
   return eval2(node, NULL);
 }
 
+#ifdef MIX_TARGET
+static int64_t mix_const_result(Node *node, int64_t value) {
+  if (value < -1073741823LL || value > 1073741823LL)
+    error_tok(node->tok, "constant expression overflows a MIX integer");
+  return value;
+}
+#endif
+
 // Evaluate a given node as a constant expression.
 //
 // A constant expression is either just a number or ptr+n where ptr
@@ -1843,30 +1874,65 @@ static int64_t eval2(Node *node, char ***label) {
 
   switch (node->kind) {
   case ND_ADD:
+#ifdef MIX_TARGET
+    return mix_const_result(node, eval2(node->lhs, label) + eval(node->rhs));
+#else
     return eval2(node->lhs, label) + eval(node->rhs);
+#endif
   case ND_SUB:
+#ifdef MIX_TARGET
+    return mix_const_result(node, eval2(node->lhs, label) - eval(node->rhs));
+#else
     return eval2(node->lhs, label) - eval(node->rhs);
+#endif
   case ND_MUL:
+#ifdef MIX_TARGET
+    return mix_const_result(node, eval(node->lhs) * eval(node->rhs));
+#else
     return eval(node->lhs) * eval(node->rhs);
+#endif
   case ND_DIV:
+#ifdef MIX_TARGET
+    if (!eval(node->rhs))
+      error_tok(node->tok, "division by zero in constant expression");
+#endif
     if (node->ty->is_unsigned)
       return (uint64_t)eval(node->lhs) / eval(node->rhs);
     return eval(node->lhs) / eval(node->rhs);
   case ND_NEG:
     return -eval(node->lhs);
   case ND_MOD:
+#ifdef MIX_TARGET
+    if (!eval(node->rhs))
+      error_tok(node->tok, "division by zero in constant expression");
+#endif
     if (node->ty->is_unsigned)
       return (uint64_t)eval(node->lhs) % eval(node->rhs);
     return eval(node->lhs) % eval(node->rhs);
   case ND_BITAND:
+#ifdef MIX_TARGET
+    error_tok(node->tok, "bitwise operators are not supported by the MIX target");
+#endif
     return eval(node->lhs) & eval(node->rhs);
   case ND_BITOR:
+#ifdef MIX_TARGET
+    error_tok(node->tok, "bitwise operators are not supported by the MIX target");
+#endif
     return eval(node->lhs) | eval(node->rhs);
   case ND_BITXOR:
+#ifdef MIX_TARGET
+    error_tok(node->tok, "bitwise operators are not supported by the MIX target");
+#endif
     return eval(node->lhs) ^ eval(node->rhs);
   case ND_SHL:
+#ifdef MIX_TARGET
+    error_tok(node->tok, "bitwise operators are not supported by the MIX target");
+#endif
     return eval(node->lhs) << eval(node->rhs);
   case ND_SHR:
+#ifdef MIX_TARGET
+    error_tok(node->tok, "bitwise operators are not supported by the MIX target");
+#endif
     if (node->ty->is_unsigned && node->ty->size == 8)
       return (uint64_t)eval(node->lhs) >> eval(node->rhs);
     return eval(node->lhs) >> eval(node->rhs);
@@ -1889,6 +1955,9 @@ static int64_t eval2(Node *node, char ***label) {
   case ND_NOT:
     return !eval(node->lhs);
   case ND_BITNOT:
+#ifdef MIX_TARGET
+    error_tok(node->tok, "bitwise operators are not supported by the MIX target");
+#endif
     return ~eval(node->lhs);
   case ND_LOGAND:
     return eval(node->lhs) && eval(node->rhs);
@@ -1896,6 +1965,10 @@ static int64_t eval2(Node *node, char ***label) {
     return eval(node->lhs) || eval(node->rhs);
   case ND_CAST: {
     int64_t val = eval2(node->lhs, label);
+#ifdef MIX_TARGET
+    if (node->ty->kind == TY_CHAR)
+      return (uint64_t)val & 63;
+#endif
     if (is_integer(node->ty)) {
       switch (node->ty->size) {
       case 1: return node->ty->is_unsigned ? (uint8_t)val : (int8_t)val;
@@ -2406,7 +2479,11 @@ static Node *new_sub(Node *lhs, Node *rhs, Token *tok) {
   // ptr - ptr, which returns how many elements are between the two.
   if (lhs->ty->base && rhs->ty->base) {
     Node *node = new_binary(ND_SUB, lhs, rhs, tok);
+#ifdef MIX_TARGET
+    node->ty = ty_int;
+#else
     node->ty = ty_long;
+#endif
     return new_binary(ND_DIV, node, new_num(lhs->ty->base->size, tok), tok);
   }
 
@@ -3281,7 +3358,11 @@ static Token *global_variable(Token *tok, Type *basety, VarAttr *attr) {
       var->align = attr->align;
 
     if (equal(tok, "="))
+#ifdef MIX_TARGET
+      error_tok(tok, "MIX target does not support global initializers");
+#else
       gvar_initializer(&tok, tok->next, var);
+#endif
     else if (!attr->is_extern && !attr->is_tls)
       var->is_tentative = true;
   }

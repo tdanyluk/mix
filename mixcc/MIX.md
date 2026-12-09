@@ -1,0 +1,44 @@
+# MIX cross-compiler
+
+This is a basic MIXAL target for chibicc, based on upstream revision
+`90d1f7f199cc55b13c7fdb5839d1409806633fdb`. The compiler runs on the
+host; generated programs run on the MIX emulator in the parent directory.
+The upstream MIT license is in [LICENSE](LICENSE).
+
+```sh
+make mixcc
+./mixcc test-mix/example.c > test-mix/example.mixal
+../mix test-mix/example.mixal
+make test-mix
+```
+
+The `mixcc` driver takes one C source file and writes MIXAL to standard
+output. `#include <mix.h>` provides the three builtins. Their device argument
+must be a compile-time constant between 16 and 19; buffer sizes and alignment
+are specified in [mix.h](mix-include/mix.h). `chr` performs MIX's `CHAR`
+operation, storing the ten decimal digits of the magnitude in two words.
+
+The target is a **nonstandard C subset**: a byte is six bits, `char` is
+unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
+(-1073741823 through 1073741823). A word is five bytes; `sizeof(int)` and
+`sizeof(pointer)` are 5. Pointers use byte addresses, and every separately
+allocated object begins at a word boundary. MIX character literals use the
+MIX character set (`'A'` is 1 and `'0'` is 30), not ASCII. Arithmetic overflow,
+invalid pointers, and out-of-bounds accesses are not checked.
+
+Supported features include scalar variables, fixed-size arrays, pointers,
+function calls and recursion, local initializers, integer arithmetic and
+comparisons, `if`, `while`, `for`, `do`, `break`, `continue`, `goto`, and
+short-circuit logical expressions. `main` must take no arguments. The
+unsupported constructs include floating point, `short`,
+`long`, unsigned integers other than `unsigned char`, structs, unions,
+enums, string literals, variable-length arrays, bitwise operators,
+function pointers, variadic functions, and global initializers. There is no
+standard C library or linker; called functions and global objects must be
+defined in the same source file, except for the MIX builtins. References to
+globals through a separate `extern` declaration are not supported.
+
+Generated code uses a stack in the same 4000-word memory as code and data.
+Stack exhaustion, division by zero, and unaligned word or device addresses
+print `MIX ERROR` on device 19 and halt. Device buffers must be large enough:
+the compiler cannot check their size through a pointer.

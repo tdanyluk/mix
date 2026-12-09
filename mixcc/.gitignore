@@ -6,5 +6,8 @@
 /tmp*
 /thirdparty
 /chibicc
+/mixcc
+/mix-build/
+/test-mix/tmp/
 /test/*.exe
 /stage2

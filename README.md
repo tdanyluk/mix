@@ -10,3 +10,5 @@ RUN:
 ./mix examples/primes.mixal
 ./mix examples/permutations.mixal < examples/perm.in
 ```
+
+A basic C-to-MIXAL cross-compiler is available in [mixcc/](mixcc/MIX.md).

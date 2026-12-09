@@ -3,6 +3,17 @@
 Type *ty_void = &(Type){TY_VOID, 1, 1};
 Type *ty_bool = &(Type){TY_BOOL, 1, 1};
 
+#ifdef MIX_TARGET
+Type *ty_char = &(Type){TY_CHAR, 1, 1, true};
+Type *ty_short = &(Type){TY_SHORT, 2, 2};
+Type *ty_int = &(Type){TY_INT, 5, 5};
+Type *ty_long = &(Type){TY_LONG, 8, 8};
+
+Type *ty_uchar = &(Type){TY_CHAR, 1, 1, true};
+Type *ty_ushort = &(Type){TY_SHORT, 2, 2, true};
+Type *ty_uint = &(Type){TY_INT, 5, 5, true};
+Type *ty_ulong = &(Type){TY_LONG, 8, 8, true};
+#else
 Type *ty_char = &(Type){TY_CHAR, 1, 1};
 Type *ty_short = &(Type){TY_SHORT, 2, 2};
 Type *ty_int = &(Type){TY_INT, 4, 4};
@@ -12,6 +23,7 @@ Type *ty_uchar = &(Type){TY_CHAR, 1, 1, true};
 Type *ty_ushort = &(Type){TY_SHORT, 2, 2, true};
 Type *ty_uint = &(Type){TY_INT, 4, 4, true};
 Type *ty_ulong = &(Type){TY_LONG, 8, 8, true};
+#endif
 
 Type *ty_float = &(Type){TY_FLOAT, 4, 4};
 Type *ty_double = &(Type){TY_DOUBLE, 8, 8};
@@ -95,7 +107,11 @@ Type *copy_type(Type *ty) {
 }
 
 Type *pointer_to(Type *base) {
+#ifdef MIX_TARGET
+  Type *ty = new_type(TY_PTR, 5, 5);
+#else
   Type *ty = new_type(TY_PTR, 8, 8);
+#endif
   ty->base = base;
   ty->is_unsigned = true;
   return ty;
@@ -124,7 +140,11 @@ Type *vla_of(Type *base, Node *len) {
 }
 
 Type *enum_type(void) {
+#ifdef MIX_TARGET
+  return new_type(TY_ENUM, 5, 5);
+#else
   return new_type(TY_ENUM, 4, 4);
+#endif
 }
 
 Type *struct_type(void) {
