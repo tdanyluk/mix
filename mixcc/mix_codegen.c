@@ -21,13 +21,34 @@ static char *last_source_line;
 static File *source_file;
 static char *source_position;
 static int source_line_number;
+static bool need_fail;
+static bool need_limit;
+static bool need_tmpa;
+static bool need_tmpv;
+static bool need_tmpr;
 
 static void emit(char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  vfprintf(code, fmt, ap);
+  va_list copy;
+  va_copy(copy, ap);
+  int len = vsnprintf(NULL, 0, fmt, copy);
+  va_end(copy);
+  if (len < 0)
+    error("formatting MIXAL instruction failed: %s", strerror(errno));
+  char *line = malloc((size_t)len + 1);
+  if (!line)
+    error("allocating MIXAL instruction failed: %s", strerror(errno));
+  if (vsnprintf(line, (size_t)len + 1, fmt, ap) != len)
+    error("formatting MIXAL instruction failed: %s", strerror(errno));
   va_end(ap);
-  fputc('\n', code);
+  need_fail |= strstr(line, " FAIL") != NULL;
+  need_limit |= strstr(line, " LIMIT") != NULL;
+  need_tmpa |= strstr(line, "TMPA") != NULL;
+  need_tmpv |= strstr(line, "TMPV") != NULL;
+  need_tmpr |= strstr(line, "TMPR") != NULL;
+  fprintf(code, "%s\n", line);
+  free(line);
   code_words++;
 }
 
@@ -741,13 +762,18 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   for (Obj *fn = program; fn; fn = fn->next)
     if (fn->is_function && fn->is_definition)
       function(fn);
-  emit("FAIL    OUT MESSAGE(19)");
-  emit("        HLT");
-  emit("LIMIT   CON *");
+  if (!optimize || need_fail) {
+    emit("FAIL    OUT MESSAGE(19)");
+    emit("        HLT");
+  }
+  if (!optimize || need_limit)
+    emit("LIMIT   CON *");
   if (fclose(code))
     error("closing code buffer: %s", strerror(errno));
 
-  int image_words = 17 + code_words + main_frame_words;
+  int image_words = code_words + main_frame_words +
+                    (!optimize || need_tmpa) + (!optimize || need_tmpv) +
+                    (!optimize || need_tmpr) + 14 * (!optimize || need_fail);
   for (Constant *c = constants; c; c = c->next)
     image_words++;
   for (Obj *v = program; v; v = v->next) {
@@ -763,9 +789,16 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     error("program and static data do not fit in MIX memory");
 
   fprintf(out, "        ORIG 0\n");
-  fprintf(out, "TMPA    CON 0\nTMPV    CON 0\nTMPR    CON 0\n");
-  fprintf(out, "MESSAGE ALF MIX E\n        ALF RROR \n");
-  fprintf(out, "        ORIG *+12\n");
+  if (!optimize || need_tmpa)
+    fprintf(out, "TMPA    CON 0\n");
+  if (!optimize || need_tmpv)
+    fprintf(out, "TMPV    CON 0\n");
+  if (!optimize || need_tmpr)
+    fprintf(out, "TMPR    CON 0\n");
+  if (!optimize || need_fail) {
+    fprintf(out, "MESSAGE ALF MIX E\n        ALF RROR \n");
+    fprintf(out, "        ORIG *+12\n");
+  }
   for (Constant *c = constants; c; c = c->next)
     fprintf(out, "%s      CON %ld\n", c->name, c->value);
   for (Obj *v = program; v; v = v->next) {

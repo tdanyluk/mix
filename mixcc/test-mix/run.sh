@@ -84,12 +84,13 @@ run stack 'MIX ERROR'
 run unaligned 'MIX ERROR'
 run square-constant 0000000144 '' examples/square-constant.c
 ./mixcc -O1 examples/square-constant.c > "$tmp/test-program.mixal"
-instructions=$(awk '/^START / { inside = 1 } /^LIMIT / { inside = 0 }
+instructions=$(awk '/^START / { inside = 1 } /^LIMIT |^ *END / { inside = 0 }
   inside && $1 !~ /^\*/ { count++ } END { print count }' "$tmp/test-program.mixal")
-if [ "$instructions" -gt 22 ] ||
+if [ "$instructions" -gt 20 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^D[0-9]+ +ORIG \*\+14$' "$tmp/test-program.mixal" ||
+   grep -Eq '^(FAIL|LIMIT|MESSAGE|TMPA|TMPV|TMPR) ' "$tmp/test-program.mixal" ||
    grep -Eq '(MFRAME|D[0-9]+)\+0([^0-9]|$)' "$tmp/test-program.mixal" ||
    ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 6: int n = 12;$' "$tmp/test-program.mixal" ||
