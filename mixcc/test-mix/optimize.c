@@ -12,7 +12,10 @@ int main(void) {
   int local = 12;
   int *p = &local;
   global = increment(p);
-  chr((local == 13) * (global == 13), result);
+  int ok = (local == 13) * (global == 13);
+  ok = ok * (-2 * local == -26);
+  ok = ok * (increment(&global) * local == 182);
+  chr(ok, result);
   out(result, 19);
   return 0;
 }

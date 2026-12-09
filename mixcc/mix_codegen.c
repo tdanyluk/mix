@@ -442,6 +442,19 @@ static void expr(Node *node) {
   default:
     error_tok(node->tok, "expression is not supported by the MIX target");
   }
+  if (optimize && node->kind == ND_MUL) {
+    Node *rhs = node->rhs;
+    while (rhs->kind == ND_CAST && rhs->ty->kind == TY_INT &&
+           rhs->lhs->ty->kind == TY_INT)
+      rhs = rhs->lhs;
+    if (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT) {
+      char *operand = object_operand(rhs->var, rhs->tok, 0);
+      expr(node->lhs);
+      emit("        MUL %s", operand);
+      emit("        SLAX 5");
+      return;
+    }
+  }
   expr(node->lhs);
   push();
   expr(node->rhs);
