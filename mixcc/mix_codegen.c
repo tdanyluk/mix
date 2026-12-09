@@ -272,6 +272,13 @@ static bool direct_char(Node *node, char **operand, int *field) {
   return true;
 }
 
+static Node *integer_operand(Node *node) {
+  while (node->kind == ND_CAST && node->ty->kind == TY_INT &&
+         node->lhs->ty->kind == TY_INT)
+    node = node->lhs;
+  return node;
+}
+
 static void zero_object(Node *node) {
   Obj *v = node->var;
   for (int i = 0; i < (v->ty->size + 4) / 5; i++)
@@ -683,11 +690,38 @@ static void expr(Node *node) {
   default:
     error_tok(node->tok, "expression is not supported by the MIX target");
   }
+  if (optimize && (node->kind == ND_DIV || node->kind == ND_MOD)) {
+    Node *rhs = integer_operand(node->rhs);
+    if ((rhs->kind == ND_NUM && rhs->val != 0) ||
+        (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
+      bool literal = rhs->kind == ND_NUM;
+      char *operand = literal ? constant(rhs->val) :
+                               object_operand(rhs->var, rhs->tok, 0);
+      expr(node->lhs);
+      emit("        STA TMPA");
+      if (!literal) {
+        emit("        LDA %s", operand);
+        emit("        JAZ FAIL");
+      }
+      emit("        LDX TMPA");
+      if (!literal)
+        emit("        LDA TMPA");
+      emit("        SRA 5");
+      emit("        DIV %s", operand);
+      emit("        JOV FAIL");
+      if (node->kind == ND_MOD) {
+        if (literal && rhs->val > 0) {
+          emit("        SLAX 5");
+        } else {
+          emit("        STX TMPA");
+          emit("        LDA TMPA");
+        }
+      }
+      return;
+    }
+  }
   if (optimize && node->kind == ND_MUL) {
-    Node *rhs = node->rhs;
-    while (rhs->kind == ND_CAST && rhs->ty->kind == TY_INT &&
-           rhs->lhs->ty->kind == TY_INT)
-      rhs = rhs->lhs;
+    Node *rhs = integer_operand(node->rhs);
     if (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT) {
       char *operand = object_operand(rhs->var, rhs->tok, 0);
       expr(node->lhs);
