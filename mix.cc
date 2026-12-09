@@ -180,11 +180,12 @@ struct Word {
   }
 
   INLINE void set_part(int field, Word value) {
-    if (field == 5) {
-      data = value.data;
+    if (field != 5) {
+      set_part_slow(field, value);
       return;
     }
-    set_part_slow(field, value);
+
+    data = value.data;    
   }
 
   void set_byte(int i, int value) {
@@ -759,111 +760,103 @@ void compare(State& state, Word instr) {
   state.cmp_result = a - b;
 }
 
-// clang-format off
-const std::array<int, kNumOpCodes> op_time = {
-    /*kNop:*/ 1, /*kAdd:*/ 2, /*kSub:*/ 2, /*kMul:*/ 10, /*kDiv:*/ 12,
-    /*kSpec:*/ 10, /*kShift:*/ 2, /*kMove:*/ 1, /*kLda:*/ 2, /*kLd1:*/ 2,
-    /*kLd2:*/ 2, /*kLd3:*/ 2, /*kLd4:*/ 2, /*kLd5:*/ 2, /*kLd6:*/ 2,
-    /*kLdx:*/ 2, /*kLdan:*/ 2, /*kLd1n:*/ 2, /*kLd2n:*/ 2, /*kLd3n:*/ 2,
-    /*kLd4n:*/ 2, /*kLd5n:*/ 2, /*kLd6n:*/ 2, /*kLdxn:*/ 2, /*kSta:*/ 2,
-    /*kSt1:*/ 2, /*kSt2:*/ 2, /*kSt3:*/ 2, /*kSt4:*/ 2, /*kSt5:*/ 2,
-    /*kSt6:*/ 2, /*kStx:*/ 2, /*kStj:*/ 2, /*kStz:*/ 2, /*kJbus:*/ 1,
-    /*kIoc:*/ 1, /*kIn:*/ 1, /*kOut:*/ 1, /*kJred:*/ 1, /*kJump:*/ 1,
-    /*kJa:*/ 1, /*kJ1:*/ 1, /*kJ2:*/ 1, /*kJ3:*/ 1, /*kJ4:*/ 1,
-    /*kJ5:*/ 1, /*kJ6:*/ 1, /*kJx:*/ 1, /*kAddrOpA:*/ 1, /*kAddrOp1:*/ 1,
-    /*kAddrOp2:*/ 1, /*kAddrOp3:*/ 1, /*kAddrOp4:*/ 1, /*kAddrOp5:*/ 1, /*kAddrOp6:*/ 1,
-    /*kAddrOpX:*/ 1, /*kCmpa:*/ 2, /*kCmp1:*/ 2, /*kCmp2:*/ 2, /*kCmp3:*/ 2,
-    /*kCmp4:*/ 2, /*kCmp5:*/ 2, /*kCmp6:*/ 2, /*kCmpx:*/ 2,
-};
-// clang-format on
-
 void SimulateMix(State& state) {
+  static void* table[] = {
+      &&nop,      &&add,      &&sub,      &&mul,      &&div,      &&spec,
+      &&shift,    &&move,     &&load,     &&load,     &&load,     &&load,
+      &&load,     &&load,     &&load,     &&load,     &&loadn,    &&loadn,
+      &&loadn,    &&loadn,    &&loadn,    &&loadn,    &&loadn,    &&loadn,
+      &&store,    &&store,    &&store,    &&store,    &&store,    &&store,
+      &&store,    &&store,    &&store,    &&store,    &&jbus,     &&ioc,
+      &&in,       &&out,      &&jred,     &&jump,     &&reg_jump, &&reg_jump,
+      &&reg_jump, &&reg_jump, &&reg_jump, &&reg_jump, &&reg_jump, &&reg_jump,
+      &&addr_op,  &&addr_op,  &&addr_op,  &&addr_op,  &&addr_op,  &&addr_op,
+      &&addr_op,  &&addr_op,  &&compare,  &&compare,  &&compare,  &&compare,
+      &&compare,  &&compare,  &&compare,  &&compare,
+  };
+
   constexpr int MemSize = 4000;
   Word* mem = state.mem.data();
+  Word instr;
 
-  int last_instruction = 0;
   try {
-    while (!state.halt) {
-      last_instruction = state.next_instr;
-      if (state.next_instr < 0 || state.next_instr >= MemSize)
-        ThrowMixException(
-            "Instruction counter outside range. Did you forget to HLT?\n");
-      Word instr = mem[state.next_instr++];
-      int code = instr.code();
-      // clang-format off
-      switch (code) {
-        case kNop: cycle(state, instr); break;
-        case kAdd: add_op(state, instr); break;
-        case kSub: sub_op(state, instr); break;
-        case kMul: mul_op(state, instr); break;
-        case kDiv: div_op(state, instr); break;
-        case kSpec: spec(state, instr); break;
-        case kShift: shift(state, instr); break;
-        case kMove: move(state, instr); break;
-        case kLda:
-        case kLd1:
-        case kLd2:
-        case kLd3:
-        case kLd4:
-        case kLd5:
-        case kLd6:
-        case kLdx: load(state, instr); break;
-        case kLdan:
-        case kLd1n:
-        case kLd2n:
-        case kLd3n:
-        case kLd4n:
-        case kLd5n:
-        case kLd6n:
-        case kLdxn: loadn(state, instr); break;
-        case kSta:
-        case kSt1:
-        case kSt2:
-        case kSt3:
-        case kSt4:
-        case kSt5:
-        case kSt6:
-        case kStx:
-        case kStj:
-        case kStz: store(state, instr); break;
-        case kJbus: jbus(state, instr); break;
-        case kIoc: ioc(state, instr); break;
-        case kIn: in(state, instr); break;
-        case kOut: out(state, instr); break;
-        case kJred: jred(state, instr); break;
-        case kJump: jump(state, instr); break;
-        case kJa:
-        case kJ1:
-        case kJ2:
-        case kJ3:
-        case kJ4:
-        case kJ5:
-        case kJ6:
-        case kJx: reg_jump(state, instr); break;
-        case kAddrOpA:
-        case kAddrOp1:
-        case kAddrOp2:
-        case kAddrOp3:
-        case kAddrOp4:
-        case kAddrOp5:
-        case kAddrOp6:
-        case kAddrOpX: addr_op(state, instr); break;
-        case kCmpa:
-        case kCmp1:
-        case kCmp2:
-        case kCmp3:
-        case kCmp4:
-        case kCmp5:
-        case kCmp6:
-        case kCmpx: compare(state, instr); break;
-        default: ThrowMixException("Invalid opcode: ", code);
-      }
-      // clang-format on
-      // TODO: state.time += op_time[code];
+#define FETCH()                                                           \
+  do {                                                                    \
+    if (state.next_instr < 0 || state.next_instr >= MemSize)              \
+      ThrowMixException(                                                  \
+          "Instruction counter outside range. Did you forget to HLT?\n"); \
+    instr = mem[state.next_instr++];                                      \
+    goto* table[instr.code()];                                            \
+  } while (false)
+
+    FETCH();
+
+  nop:
+    cycle(state, instr);
+    FETCH();
+  add:
+    add_op(state, instr);
+    FETCH();
+  sub:
+    sub_op(state, instr);
+    FETCH();
+  mul:
+    mul_op(state, instr);
+    FETCH();
+  div:
+    div_op(state, instr);
+    FETCH();
+  spec:
+    spec(state, instr);
+    if (state.halt) {
+      return;
     }
+    FETCH();
+  shift:
+    shift(state, instr);
+    FETCH();
+  move:
+    move(state, instr);
+    FETCH();
+  load:
+    load(state, instr);
+    FETCH();
+  loadn:
+    loadn(state, instr);
+    FETCH();
+  store:
+    store(state, instr);
+    FETCH();
+  jbus:
+    jbus(state, instr);
+    FETCH();
+  ioc:
+    ioc(state, instr);
+    FETCH();
+  in:
+    in(state, instr);
+    FETCH();
+  out:
+    out(state, instr);
+    FETCH();
+  jred:
+    jred(state, instr);
+    FETCH();
+  jump:
+    jump(state, instr);
+    FETCH();
+  reg_jump:
+    reg_jump(state, instr);
+    FETCH();
+  addr_op:
+    addr_op(state, instr);
+    FETCH();
+  compare:
+    compare(state, instr);
+    FETCH();
+
   } catch (const std::exception& e) {
-    std::cerr << "Exception received at instruction address "
-              << last_instruction << ":\n";
+    std::cerr << "Exception received:\n";
     std::cerr << e.what() << "\n";
   }
 }
