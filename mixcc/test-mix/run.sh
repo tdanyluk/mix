@@ -106,8 +106,9 @@ run num-unaligned 'MIX ERROR'
 run errors 'MIX ERROR'
 run stack 'MIX ERROR'
 run unaligned 'MIX ERROR'
-run square-constant 0000000144 '' examples/square-constant.c
-./mixcc -O1 examples/square-constant.c > "$tmp/test-program.mixal"
+run square-constant 0000001331 '' examples/square-constant.c
+run simple-square 0000000144
+./mixcc -O1 test-mix/simple-square.c > "$tmp/test-program.mixal"
 instructions=$(awk '/^\* BEGIN PROGRAM CODE$/ { inside = 1; next }
   /^LIMIT |^ *END / { inside = 0 }
   inside && $1 !~ /^\*/ && $2 != "EQU" { count++ } END { print count }' "$tmp/test-program.mixal")
@@ -127,7 +128,7 @@ if [ "$instructions" -gt 11 ] ||
    grep -Eq '^(START +ENT6|F[0-9]+ +EQU)| JMP F[0-9]+$' "$tmp/test-program.mixal" ||
    grep -Eq ' JMP L[0-9]+$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* } // main$' "$tmp/test-program.mixal"; then
-  echo "square-constant: missing optimization or source comments" >&2
+  echo "simple-square: missing optimization or source comments" >&2
   exit 1
 fi
 ./mixcc -O1 test-mix/functions.c > "$tmp/test-program.mixal"
