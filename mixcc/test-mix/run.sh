@@ -78,8 +78,8 @@ if ! grep -Eq '^FOO +STJ TMPA$' "$tmp/test-program.mixal" ||
 fi
 ./mixcc -O1 test-mix/leaf.c > "$tmp/test-program.mixal"
 if ! awk '
-  /^\* BEGIN FUNCTION output_value$/ { inside = 1; next }
-  /^\* END FUNCTION output_value$/ { inside = 0 }
+  /^\* [0-9]+: int output_value\(void\) \{$/ { inside = 1; next }
+  /^\* } \/\/ output_value$/ { inside = 0 }
   inside && / STJ TMPA$/ { saved = 1 }
   inside && / JSJ 0,2$/ { returned = 1 }
   inside && / (ST5|ENT5) / { frame = 1 }
@@ -120,12 +120,12 @@ if [ "$instructions" -gt 11 ] ||
    ! grep -q '^\* 3: int buffer\[14\];$' "$tmp/test-program.mixal" ||
    grep -Eq '^(FAIL|LIMIT|MESSAGE|TMPA|TMPV|TMPR) ' "$tmp/test-program.mixal" ||
    grep -Eq '(MFRAME|D[0-9]+)\+0([^0-9]|$)' "$tmp/test-program.mixal" ||
-   ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
+   ! grep -q '^\* 5: int main(void) {$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 6: int n = 12;$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 9: return 0;$' "$tmp/test-program.mixal" ||
    grep -Eq '^(START +ENT6|F[0-9]+ +EQU)| JMP F[0-9]+$' "$tmp/test-program.mixal" ||
    grep -Eq ' JMP L[0-9]+$' "$tmp/test-program.mixal" ||
-   ! grep -q '^\* END FUNCTION main$' "$tmp/test-program.mixal"; then
+   ! grep -q '^\* } // main$' "$tmp/test-program.mixal"; then
   echo "square-constant: missing optimization or source comments" >&2
   exit 1
 fi

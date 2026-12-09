@@ -879,7 +879,7 @@ static void function(Obj *fn) {
     main_frame_words = words;
   return_label = label();
   last_source_line = NULL;
-  fprintf(code, "* BEGIN FUNCTION %s\n", fn->name);
+  source_comment(code, fn->tok);
   if (static_frame) {
     fprintf(code, "START   EQU *\n");
     if (main_referenced)
@@ -890,7 +890,7 @@ static void function(Obj *fn) {
       last = last->next;
     if (!last || last->kind != ND_RETURN)
       emit("        HLT");
-    fprintf(code, "* END FUNCTION %s\n", fn->name);
+    fprintf(code, "* } // %s\n", fn->name);
     static_frame = false;
     return;
   }
@@ -901,7 +901,7 @@ static void function(Obj *fn) {
       stmt(fn->body);
       emit("        ENTA 0");
       emit("L%d     JSJ 0,2", return_label);
-      fprintf(code, "* END FUNCTION %s\n", fn->name);
+      fprintf(code, "* } // %s\n", fn->name);
       return;
     }
     emit("        ENT1 -%d,6", words + 1);
@@ -939,7 +939,7 @@ static void function(Obj *fn) {
   if (!leaf)
     emit("        INC6 1");
   emit("        JSJ 0,%d", leaf ? 2 : 1);
-  fprintf(code, "* END FUNCTION %s\n", fn->name);
+  fprintf(code, "* } // %s\n", fn->name);
 }
 
 void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {

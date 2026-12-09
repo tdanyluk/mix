@@ -3302,6 +3302,9 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr) {
   if (consume(&tok, tok, ";"))
     return tok;
 
+#ifdef MIX_TARGET
+  fn->tok = ty->name;
+#endif
   current_fn = fn;
   locals = NULL;
   enter_scope();
