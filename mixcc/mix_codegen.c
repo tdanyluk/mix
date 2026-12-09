@@ -237,6 +237,41 @@ static char *direct_address(Node *node, int word) {
   return NULL;
 }
 
+static Node *strip_address_casts(Node *node) {
+  while (node->kind == ND_CAST &&
+         (node->ty->kind == TY_INT || node->ty->kind == TY_PTR) &&
+         (node->lhs->ty->kind == TY_INT || node->lhs->ty->kind == TY_PTR ||
+          node->lhs->ty->kind == TY_ARRAY))
+    node = node->lhs;
+  return node;
+}
+
+static bool direct_char(Node *node, char **operand, int *field) {
+  if (node->kind == ND_VAR && node->ty->kind == TY_CHAR) {
+    *operand = object_operand(node->var, node->tok, 0);
+    *field = 1;
+    return true;
+  }
+  if (node->kind != ND_DEREF || node->ty->kind != TY_CHAR)
+    return false;
+  Node *sum = strip_address_casts(node->lhs);
+  if (sum->kind != ND_ADD)
+    return false;
+  Node *base = strip_address_casts(sum->lhs);
+  Node *scaled = strip_address_casts(sum->rhs);
+  if (base->kind != ND_VAR || base->var->ty->kind != TY_ARRAY ||
+      base->var->ty->base->kind != TY_CHAR || scaled->kind != ND_MUL)
+    return false;
+  Node *index = strip_address_casts(scaled->lhs);
+  Node *size = strip_address_casts(scaled->rhs);
+  if (index->kind != ND_NUM || size->kind != ND_NUM || size->val != 1 ||
+      index->val < 0 || index->val >= base->var->ty->array_len)
+    return false;
+  *operand = object_operand(base->var, node->tok, index->val / 5);
+  *field = index->val % 5 + 1;
+  return true;
+}
+
 static void zero_object(Node *node) {
   Obj *v = node->var;
   for (int i = 0; i < (v->ty->size + 4) / 5; i++)
@@ -547,6 +582,14 @@ static void expr(Node *node) {
     return;
   case ND_VAR:
   case ND_DEREF:
+    if (optimize && node->ty->kind == TY_CHAR) {
+      char *operand;
+      int field;
+      if (direct_char(node, &operand, &field)) {
+        emit("        LDA %s(%d:%d)", operand, field, field);
+        return;
+      }
+    }
     if (optimize && node->kind == ND_VAR &&
         (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
       emit("        LDA %s", object_operand(node->var, node->tok, 0));
@@ -559,6 +602,16 @@ static void expr(Node *node) {
     address(node->lhs);
     return;
   case ND_ASSIGN:
+    if (optimize && node->ty->kind == TY_CHAR) {
+      char *operand;
+      int field;
+      if (direct_char(node->lhs, &operand, &field)) {
+        expr(node->rhs);
+        narrow_char();
+        emit("        STA %s(%d:%d)", operand, field, field);
+        return;
+      }
+    }
     if (optimize && node->lhs->kind == ND_VAR &&
         (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
       char *dest = object_operand(node->lhs->var, node->tok, 0);
