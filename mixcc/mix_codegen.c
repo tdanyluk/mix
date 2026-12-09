@@ -155,7 +155,7 @@ static void source_comment(Token *tok) {
     end++;
   while (start < end && (*start == ' ' || *start == '\t'))
     start++;
-  fprintf(code, "* line %d: %.*s\n", source_line_number, (int)(end - start), start);
+  fprintf(code, "* %d: %.*s\n", source_line_number, (int)(end - start), start);
 }
 
 static void push(void) {
