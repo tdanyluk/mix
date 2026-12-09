@@ -50,6 +50,11 @@ allocated object begins at a word boundary. MIX character literals use the
 MIX character set (`'A'` is 1 and `'0'` is 30), not ASCII. Arithmetic overflow,
 invalid pointers, and out-of-bounds accesses are not checked.
 
+With `-O1`, leaf functions save their return address in index register 2.
+Leaf functions without local storage do not need a stack frame; other leaf
+functions still allocate locals on the stack. Recursive and other non-leaf
+functions retain the ordinary calling convention.
+
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and
 comparisons, `if`, `while`, `for`, `do`, `break`, `continue`, `goto`, and

@@ -634,6 +634,7 @@ static void function(Obj *fn) {
     nparams++;
   if (words > 3990 || nparams > 3990)
     error_tok(fn->tok, "function frame is too large for MIX");
+  bool leaf = optimize && !static_frame && !has_user_call(fn->body);
   if (static_frame)
     main_frame_words = words;
   return_label = label();
@@ -647,12 +648,27 @@ static void function(Obj *fn) {
     static_frame = false;
     return;
   }
-  emit("F%d     ENT1 -%d,6", fn->offset, words + 2);
+  if (leaf) {
+    emit("F%d     STJ TMPA", fn->offset);
+    emit("        LD2 TMPA(0:2)");
+    if (!words) {
+      stmt(fn->body);
+      emit("        ENTA 0");
+      emit("L%d     JSJ 0,2", return_label);
+      fprintf(code, "* END FUNCTION %s\n", fn->name);
+      return;
+    }
+    emit("        ENT1 -%d,6", words + 1);
+  } else {
+    emit("F%d     ENT1 -%d,6", fn->offset, words + 2);
+  }
   emit("        CMP1 LIMIT");
   emit("        JLE FAIL");
-  emit("        STZ 0,6");
-  emit("        STJ 0,6");
-  emit("        DEC6 1");
+  if (!leaf) {
+    emit("        STZ 0,6");
+    emit("        STJ 0,6");
+    emit("        DEC6 1");
+  }
   emit("        ST5 0,6");
   emit("        ENT5 0,6");
   emit("        DEC6 %d", words + 1);
@@ -660,7 +676,7 @@ static void function(Obj *fn) {
   emit("        JLE FAIL");
   int i = 0;
   for (Obj *p = fn->params; p; p = p->next, i++) {
-    emit("        LDA %d,5", nparams + 1 - i);
+    emit("        LDA %d,5", nparams + !leaf - i);
     if (p->ty->kind == TY_CHAR) {
       emit("        STZ %d,5", p->offset);
       emit("        STA %d,5(1:1)", p->offset);
@@ -671,10 +687,12 @@ static void function(Obj *fn) {
   stmt(fn->body);
   emit("        ENTA 0");
   emit("L%d     ENT6 0,5", return_label);
-  emit("        LD1 1,5(0:2)");
+  if (!leaf)
+    emit("        LD1 1,5(0:2)");
   emit("        LD5 0,5");
-  emit("        INC6 1");
-  emit("        JSJ 0,1");
+  if (!leaf)
+    emit("        INC6 1");
+  emit("        JSJ 0,%d", leaf ? 2 : 1);
   fprintf(code, "* END FUNCTION %s\n", fn->name);
 }
 

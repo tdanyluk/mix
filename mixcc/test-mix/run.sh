@@ -56,6 +56,20 @@ run bytes 0000000001
 run functions 0000000001
 run optimize 0000000001
 run direct-builtins 0000000001
+run leaf '0000000003
+0000000005'
+./mixcc -O1 test-mix/leaf.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* BEGIN FUNCTION output_value$/ { inside = 1; next }
+  /^\* END FUNCTION output_value$/ { inside = 0 }
+  inside && / STJ TMPA$/ { saved = 1 }
+  inside && / JSJ 0,2$/ { returned = 1 }
+  inside && / (ST5|ENT5) / { frame = 1 }
+  END { exit !(saved && returned && !frame) }
+' "$tmp/test-program.mixal"; then
+  echo "leaf: missing frameless leaf function" >&2
+  exit 1
+fi
 run main-recursion 0000000005
 run flow 0000000001
 run io 'B MIX TEST'
