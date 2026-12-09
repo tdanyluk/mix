@@ -1279,6 +1279,21 @@ static bool divmod_pair(Node *first, Node *second) {
   return true;
 }
 
+static bool terminates(Node *node) {
+  if (!node)
+    return false;
+  if (node->kind == ND_RETURN || node->kind == ND_GOTO)
+    return true;
+  if (node->kind == ND_BLOCK) {
+    Node *last = node->body;
+    while (last && last->next)
+      last = last->next;
+    return terminates(last);
+  }
+  return node->kind == ND_IF && node->els &&
+         terminates(node->then) && terminates(node->els);
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
@@ -1324,11 +1339,15 @@ static void stmt(Node *node) {
       emit("        JAZ L%d", otherwise);
     }
     stmt(node->then);
-    emit("        JMP L%d", end);
+    if (!optimize || (node->els && !terminates(node->then)))
+      emit("        JMP L%d", end);
     emit("L%d     NOP", otherwise);
-    if (node->els)
+    if (node->els) {
       stmt(node->els);
-    emit("L%d     NOP", end);
+      emit("L%d     NOP", end);
+    } else if (!optimize) {
+      emit("L%d     NOP", end);
+    }
     return;
   }
   case ND_FOR: {
@@ -1423,7 +1442,8 @@ static void function(Obj *fn) {
     emit("        LD2 TMPA(0:2)");
     if (!words) {
       stmt(fn->body);
-      emit("        ENTA 0");
+      if (!optimize || !terminates(fn->body))
+        emit("        ENTA 0");
       emit("L%d     JSJ 0,2", return_label);
       fprintf(code, "* } // %s\n", fn->name);
       return;
@@ -1455,7 +1475,8 @@ static void function(Obj *fn) {
     }
   }
   stmt(fn->body);
-  emit("        ENTA 0");
+  if (!optimize || !terminates(fn->body))
+    emit("        ENTA 0");
   emit("L%d     ENT6 0,5", return_label);
   if (!leaf)
     emit("        LD1 1,5(0:2)");
