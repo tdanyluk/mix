@@ -246,12 +246,7 @@ static Node *strip_address_casts(Node *node) {
   return node;
 }
 
-static bool direct_char(Node *node, char **operand, int *field) {
-  if (node->kind == ND_VAR && node->ty->kind == TY_CHAR) {
-    *operand = object_operand(node->var, node->tok, 0);
-    *field = 1;
-    return true;
-  }
+static bool char_array_index(Node *node, Obj **array, Node **index) {
   if (node->kind != ND_DEREF || node->ty->kind != TY_CHAR)
     return false;
   Node *sum = strip_address_casts(node->lhs);
@@ -262,12 +257,27 @@ static bool direct_char(Node *node, char **operand, int *field) {
   if (base->kind != ND_VAR || base->var->ty->kind != TY_ARRAY ||
       base->var->ty->base->kind != TY_CHAR || scaled->kind != ND_MUL)
     return false;
-  Node *index = strip_address_casts(scaled->lhs);
+  Node *offset = strip_address_casts(scaled->lhs);
   Node *size = strip_address_casts(scaled->rhs);
-  if (index->kind != ND_NUM || size->kind != ND_NUM || size->val != 1 ||
-      index->val < 0 || index->val >= base->var->ty->array_len)
+  if (size->kind != ND_NUM || size->val != 1)
     return false;
-  *operand = object_operand(base->var, node->tok, index->val / 5);
+  *array = base->var;
+  *index = offset;
+  return true;
+}
+
+static bool direct_char(Node *node, char **operand, int *field) {
+  if (node->kind == ND_VAR && node->ty->kind == TY_CHAR) {
+    *operand = object_operand(node->var, node->tok, 0);
+    *field = 1;
+    return true;
+  }
+  Obj *array;
+  Node *index;
+  if (!char_array_index(node, &array, &index) || index->kind != ND_NUM ||
+      index->val < 0 || index->val >= array->ty->array_len)
+    return false;
+  *operand = object_operand(array, node->tok, index->val / 5);
   *field = index->val % 5 + 1;
   return true;
 }
@@ -385,6 +395,23 @@ static void byte_field(int id) {
   emit("        STX TMPR");
   emit("        LDA TMPR");
   emit("        STA B%d(4:4)", id);
+}
+
+static char *indexed_char_address(Obj *array, Node *index, Token *tok) {
+  char *base = object_operand(array, tok, 0);
+  expr(index);
+  emit("        STA TMPA");
+  emit("        LDX TMPA");
+  emit("        ENTA 0");
+  emit("        DIV %s", constant(5));
+  emit("        JOV FAIL");
+  emit("        STA TMPA");
+  emit("        LD1 TMPA");
+  if (array->is_local && !static_frame) {
+    emit("        INC1 %s", base);
+    return "0,1";
+  }
+  return format("%s,1", base);
 }
 
 static void narrow_char(void) {
@@ -606,6 +633,15 @@ static void expr(Node *node) {
         emit("        LDA %s(%d:%d)", operand, field, field);
         return;
       }
+      Obj *array;
+      Node *index;
+      if (char_array_index(node, &array, &index) && index->kind != ND_NUM) {
+        int id = label();
+        char *base = indexed_char_address(array, index, node->tok);
+        byte_field(id);
+        emit("B%d     LDA %s(1:1)", id, base);
+        return;
+      }
     }
     if (optimize && node->kind == ND_VAR &&
         (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
@@ -625,6 +661,24 @@ static void expr(Node *node) {
       if (direct_char(node->lhs, &operand, &field)) {
         expr(node->rhs);
         emit("        STA %s(%d:%d)", operand, field, field);
+        return;
+      }
+      Obj *array;
+      Node *index;
+      Node *value = node->rhs;
+      while (value->kind == ND_CAST &&
+             (value->ty->kind == TY_CHAR || value->ty->kind == TY_INT))
+        value = value->lhs;
+      if (char_array_index(node->lhs, &array, &index) &&
+          index->kind == ND_VAR && index->ty->kind == TY_INT &&
+          value->kind == ND_NUM && value->val >= 0 && value->val <= 63) {
+        int id = label();
+        expr(node->rhs);
+        emit("        STA TMPV");
+        char *base = indexed_char_address(array, index, node->tok);
+        byte_field(id);
+        emit("        LDA TMPV");
+        emit("B%d     STA %s(1:1)", id, base);
         return;
       }
     }

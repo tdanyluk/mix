@@ -57,6 +57,7 @@ run functions 0000000001
 run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001
+run dynamic-char 0000000001
 run div-operands 0000000001
 run binary-operands 0000000001
 run reserved 0000000001
