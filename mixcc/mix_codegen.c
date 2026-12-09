@@ -603,7 +603,6 @@ static void function(Obj *fn) {
   if (static_frame) {
     emit("F%d     NOP", fn->offset);
     stmt(fn->body);
-    emit("        ENTA 0");
     emit("L%d     HLT", return_label);
     static_frame = false;
     return;
@@ -649,6 +648,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   }
   if (!main_fn || main_fn->params)
     error("MIX program requires main(void)");
+  bool direct_main = optimize && !has_user_call(main_fn->body);
 
   char *body = NULL;
   size_t len = 0;
@@ -656,9 +656,11 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   if (!code)
     error("open_memstream: %s", strerror(errno));
   emit("START   ENT6 3999");
-  emit("        ENT5 0");
+  if (!direct_main)
+    emit("        ENT5 0");
   emit("        JMP F%d", main_fn->offset);
-  emit("        HLT");
+  if (!direct_main)
+    emit("        HLT");
   for (Obj *fn = program; fn; fn = fn->next)
     if (fn->is_function && fn->is_definition)
       function(fn);
