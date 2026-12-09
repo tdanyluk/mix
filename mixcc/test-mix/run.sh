@@ -55,6 +55,7 @@ run example 0000000034
 run bytes 0000000001
 run functions 0000000001
 run optimize 0000000001
+run direct-builtins 0000000001
 run flow 0000000001
 run io 'B MIX TEST'
 run num 0000000001

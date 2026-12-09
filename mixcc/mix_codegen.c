@@ -95,6 +95,16 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   error_tok(tok, "external variable is not defined");
 }
 
+static char *direct_address(Node *node, int word) {
+  while (node->kind == ND_CAST && node->ty->kind == TY_PTR)
+    node = node->lhs;
+  if (node->kind == ND_ADDR && node->lhs->kind == ND_VAR)
+    return object_operand(node->lhs->var, node->tok, word);
+  if (node->kind == ND_VAR && node->var->ty->kind == TY_ARRAY)
+    return object_operand(node->var, node->tok, word);
+  return NULL;
+}
+
 static void push(void) {
   emit("        CMP6 LIMIT");
   emit("        JLE FAIL");
@@ -244,10 +254,14 @@ static void call(Node *node) {
       error_tok(node->tok, "in/out require an address and device");
     int device = device_value(a->next);
     int before = label(), after = label();
-    expr(a);
-    byte_address_to_word(true);
+    char *direct = optimize ? direct_address(a, 0) : NULL;
+    if (!direct) {
+      expr(a);
+      byte_address_to_word(true);
+    }
     emit("L%d     JBUS L%d(%d)", before, before, device);
-    emit("        %s 0,1(%d)", !strcmp(fn->name, "in") ? "IN" : "OUT", device);
+    emit("        %s %s(%d)", !strcmp(fn->name, "in") ? "IN" : "OUT",
+         direct ? direct : "0,1", device);
     emit("L%d     JBUS L%d(%d)", after, after, device);
     emit("        ENTA 0");
     return;
@@ -260,14 +274,22 @@ static void call(Node *node) {
       error_tok(node->tok, "chr must be declared as void (int, pointer)");
     if (!a || !a->next || a->next->next)
       error_tok(node->tok, "chr requires a value and address");
+    char *direct = optimize ? direct_address(a->next, 0) : NULL;
     expr(a);
-    push();
-    expr(a->next);
-    byte_address_to_word(true);
-    pop();
+    if (!direct) {
+      push();
+      expr(a->next);
+      byte_address_to_word(true);
+      pop();
+    }
     emit("        CHAR");
-    emit("        STA 0,1");
-    emit("        STX 1,1");
+    if (direct) {
+      emit("        STA %s", direct);
+      emit("        STX %s", direct_address(a->next, 1));
+    } else {
+      emit("        STA 0,1");
+      emit("        STX 1,1");
+    }
     emit("        ENTA 0");
     return;
   }
@@ -279,10 +301,16 @@ static void call(Node *node) {
       error_tok(node->tok, "num must be declared as int (pointer)");
     if (!a || a->next)
       error_tok(node->tok, "num requires an address");
-    expr(a);
-    byte_address_to_word(true);
-    emit("        LDA 0,1");
-    emit("        LDX 1,1");
+    char *direct = optimize ? direct_address(a, 0) : NULL;
+    if (direct) {
+      emit("        LDA %s", direct);
+      emit("        LDX %s", direct_address(a, 1));
+    } else {
+      expr(a);
+      byte_address_to_word(true);
+      emit("        LDA 0,1");
+      emit("        LDX 1,1");
+    }
     emit("        NUM");
     emit("        JOV FAIL");
     return;
