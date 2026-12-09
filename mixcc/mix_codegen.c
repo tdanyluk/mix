@@ -362,6 +362,47 @@ static bool simple_int_value(Node *node) {
   return false;
 }
 
+static bool uses_object(Node *node, Obj *object) {
+  if (!node)
+    return false;
+  return (node->kind == ND_VAR && node->var == object) ||
+         uses_object(node->lhs, object) || uses_object(node->rhs, object);
+}
+
+static bool initialized_int_elements(Node *node, Obj *object, bool *seen) {
+  if (node->kind == ND_NULL_EXPR)
+    return true;
+  if (node->kind == ND_COMMA)
+    return initialized_int_elements(node->lhs, object, seen) &&
+           initialized_int_elements(node->rhs, object, seen);
+  if (node->kind != ND_ASSIGN)
+    return false;
+  Obj *array;
+  Node *index;
+  Node *value = integer_operand(node->rhs);
+  if (!int_array_index(node->lhs, &array, &index) || array != object ||
+      index->kind != ND_NUM || index->val < 0 ||
+      index->val >= object->ty->array_len || seen[index->val] ||
+      value->kind != ND_NUM)
+    return false;
+  seen[index->val] = true;
+  return true;
+}
+
+static bool fully_initialized_int_array(Node *node, Obj *object) {
+  if (object->ty->kind != TY_ARRAY || object->ty->base->kind != TY_INT ||
+      object->ty->array_len <= 0)
+    return false;
+  bool *seen = calloc(object->ty->array_len, sizeof(*seen));
+  if (!seen)
+    error("allocating initializer state failed: %s", strerror(errno));
+  bool complete = initialized_int_elements(node, object, seen);
+  for (int i = 0; i < object->ty->array_len; i++)
+    complete &= seen[i];
+  free(seen);
+  return complete;
+}
+
 static bool fits_char(Node *node) {
   if (node->ty->kind == TY_CHAR)
     return true;
@@ -986,6 +1027,13 @@ static void expr_discard(Node *node) {
   if (node->kind == ND_NULL_EXPR)
     return;
   if (node->kind == ND_COMMA) {
+    if (node->lhs->kind == ND_MEMZERO) {
+      add_type(node->rhs);
+      if (fully_initialized_int_array(node->rhs, node->lhs->var)) {
+        expr_discard(node->rhs);
+        return;
+      }
+    }
     if (node->lhs->kind == ND_MEMZERO &&
         node->lhs->var->ty->kind == TY_INT &&
         node->rhs->kind == ND_ASSIGN &&
@@ -995,7 +1043,8 @@ static void expr_discard(Node *node) {
       while (value->kind == ND_CAST && value->ty->kind == TY_INT &&
              value->lhs->ty->kind == TY_INT)
         value = value->lhs;
-      if (value->kind == ND_NUM) {
+      if (value->kind == ND_NUM ||
+          (simple_int_value(value) && !uses_object(value, node->lhs->var))) {
         expr_discard(node->rhs);
         return;
       }

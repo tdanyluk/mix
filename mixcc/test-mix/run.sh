@@ -86,6 +86,12 @@ run branches 0000000001
 run reserved 0000000001
 run object-labels 0000000001
 run initializers 0000000001
+./mixcc -O1 test-mix/initializers.c > "$tmp/test-program.mixal"
+if ! grep -Eq ' STZ ARRAY\+1$' "$tmp/test-program.mixal" ||
+   grep -Eq ' STZ (FULL|CALCULATED)' "$tmp/test-program.mixal"; then
+  echo "initializers: incorrect zero-initialization optimization" >&2
+  exit 1
+fi
 run immediate 0000000001
 ./mixcc -O1 test-mix/immediate.c > "$tmp/test-program.mixal"
 if ! grep -q ' ENTA 4095$' "$tmp/test-program.mixal" ||
