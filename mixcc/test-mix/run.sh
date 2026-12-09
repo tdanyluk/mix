@@ -67,6 +67,12 @@ if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
   exit 1
 fi
 run div-operands 0000000001
+run divmod-pair 0000000001
+./mixcc -O1 test-mix/divmod-pair.c > "$tmp/test-program.mixal"
+if [ "$(grep -c ' DIV ' "$tmp/test-program.mixal")" -ne 1 ]; then
+  echo "divmod-pair: quotient and remainder should share a division" >&2
+  exit 1
+fi
 ./mixcc -O1 test-mix/div-operands.c > "$tmp/test-program.mixal"
 if awk '/ DIV / { divided = 1; next } divided && / JOV FAIL$/ { exit 1 }
   { divided = 0 }' "$tmp/test-program.mixal"; then

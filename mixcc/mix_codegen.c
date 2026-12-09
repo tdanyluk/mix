@@ -1155,14 +1155,67 @@ static bool copy_word_loop(Node *node) {
   return true;
 }
 
+static void check_integer_casts(Node *node, Node *unwrapped) {
+  for (; node != unwrapped; node = node->lhs)
+    check_type(node->ty, node->tok);
+  check_type(node->ty, node->tok);
+}
+
+static bool divmod_pair(Node *first, Node *second) {
+  if (!second || first->kind != ND_EXPR_STMT || second->kind != ND_EXPR_STMT)
+    return false;
+  add_type(first->lhs);
+  add_type(second->lhs);
+  Node *quotient = first->lhs, *remainder = second->lhs;
+  if (quotient->kind != ND_ASSIGN || remainder->kind != ND_ASSIGN ||
+      remainder->lhs->kind != ND_VAR || remainder->lhs->ty->kind != TY_INT)
+    return false;
+  Node *division = integer_operand(quotient->rhs);
+  Node *modulus = integer_operand(remainder->rhs);
+  if (division->kind != ND_DIV || modulus->kind != ND_MOD)
+    return false;
+  Node *dividend = integer_operand(division->lhs);
+  Node *divisor = integer_operand(division->rhs);
+  Node *mod_dividend = integer_operand(modulus->lhs);
+  Node *mod_divisor = integer_operand(modulus->rhs);
+  if (dividend->kind != ND_VAR || divisor->kind != ND_VAR ||
+      mod_dividend->kind != ND_VAR || mod_divisor->kind != ND_VAR ||
+      dividend->var != mod_dividend->var || divisor->var != mod_divisor->var ||
+      dividend->ty->kind != TY_INT || dividend->ty->is_unsigned ||
+      divisor->ty->kind != TY_INT || divisor->ty->is_unsigned)
+    return false;
+  Obj *array;
+  Node *index;
+  if (!int_array_index(quotient->lhs, &array, &index) || !simple_int_index(index))
+    return false;
+
+  check_type(quotient->ty, quotient->tok);
+  check_type(remainder->ty, remainder->tok);
+  check_integer_casts(quotient->rhs, division);
+  check_integer_casts(remainder->rhs, modulus);
+  check_integer_casts(modulus->lhs, mod_dividend);
+  check_integer_casts(modulus->rhs, mod_divisor);
+  source_comment(code, first->tok);
+  if (!direct_division(division, false))
+    unreachable();
+  emit("        STA %s", indexed_int_address(array, index, quotient->tok));
+  source_comment(code, second->tok);
+  emit("        STX %s", object_operand(remainder->lhs->var, remainder->tok, 0));
+  return true;
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
     source_comment(code, node->tok);
   switch (node->kind) {
   case ND_BLOCK:
-    for (Node *n = node->body; n; n = n->next)
-      stmt(n);
+    for (Node *n = node->body; n; n = n->next) {
+      if (optimize && divmod_pair(n, n->next))
+        n = n->next;
+      else
+        stmt(n);
+    }
     return;
   case ND_EXPR_STMT:
     if (optimize)
