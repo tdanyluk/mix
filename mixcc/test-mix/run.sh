@@ -73,7 +73,8 @@ if [ "$instructions" -gt 24 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q ' CON 12$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
-   ! grep -q '^\* C LINE ' "$tmp/test-program.mixal" ||
+   ! grep -q '^\* C:   int n = 12;$' "$tmp/test-program.mixal" ||
+   ! grep -q '^\* C:   return 0;$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* END FUNCTION main$' "$tmp/test-program.mixal"; then
   echo "square-constant: missing optimization or source comments" >&2
   exit 1

@@ -15,7 +15,7 @@ make test-mix
 The `mixcc` driver takes one C source file and writes MIXAL to standard
 output. Pass `-O1` before the source file to enable conservative optimizations;
 constant folding is not performed by the MIX backend. The emitted MIXAL includes
-function boundaries and C source line numbers as comments. `#include <mix.h>`
+function boundaries and C source lines as comments. `#include <mix.h>`
 provides the MIX builtins. The device argument to
 `in` and `out` must be a compile-time constant between 16 and 19; buffer sizes
 and alignment are specified in [mix.h](mix-include/mix.h). `chr` performs MIX's `CHAR`

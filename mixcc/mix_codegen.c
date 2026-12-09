@@ -17,6 +17,7 @@ static int code_words;
 static bool optimize;
 static bool static_frame;
 static int main_frame_words;
+static char *last_source_line;
 
 static void emit(char *fmt, ...) {
   va_list ap;
@@ -127,6 +128,21 @@ static bool has_user_call(Node *node) {
          has_user_call(node->body) || has_user_call(node->args) ||
          has_user_call(node->cas_addr) || has_user_call(node->cas_old) ||
          has_user_call(node->cas_new) || has_user_call(node->atomic_expr);
+}
+
+static void source_comment(Token *tok) {
+  while (tok->origin)
+    tok = tok->origin;
+  char *start = tok->loc;
+  while (start > tok->file->contents && start[-1] != '\n')
+    start--;
+  if (start == last_source_line)
+    return;
+  last_source_line = start;
+  char *end = start;
+  while (*end && *end != '\n')
+    end++;
+  fprintf(code, "* C: %.*s\n", (int)(end - start), start);
 }
 
 static void push(void) {
@@ -513,7 +529,7 @@ static void expr(Node *node) {
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
-    fprintf(code, "* C LINE %d\n", node->tok->line_no + node->tok->line_delta);
+    source_comment(node->tok);
   switch (node->kind) {
   case ND_BLOCK:
     for (Node *n = node->body; n; n = n->next)
@@ -603,6 +619,7 @@ static void function(Obj *fn) {
   if (static_frame)
     main_frame_words = words;
   return_label = label();
+  last_source_line = NULL;
   fprintf(code, "* BEGIN FUNCTION %s\n", fn->name);
   if (static_frame) {
     emit("F%d     NOP", fn->offset);
