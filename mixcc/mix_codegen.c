@@ -708,7 +708,7 @@ static void function(Obj *fn) {
   last_source_line = NULL;
   fprintf(code, "* BEGIN FUNCTION %s\n", fn->name);
   if (static_frame) {
-    emit("F%d     NOP", fn->offset);
+    fprintf(code, "F%d     EQU *\n", fn->offset);
     stmt(fn->body);
     Node *last = fn->body->body;
     while (last && last->next)
