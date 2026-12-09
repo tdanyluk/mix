@@ -58,6 +58,7 @@ run optimize 0000000001
 run direct-builtins 0000000001
 run reserved 0000000001
 run object-labels 0000000001
+run initializers 0000000001
 run leaf '0000000003
 0000000005'
 ./mixcc -O1 test-mix/leaf.c > "$tmp/test-program.mixal"
@@ -87,11 +88,12 @@ run square-constant 0000000144 '' examples/square-constant.c
 ./mixcc -O1 examples/square-constant.c > "$tmp/test-program.mixal"
 instructions=$(awk '/^START / { inside = 1 } /^LIMIT |^ *END / { inside = 0 }
   inside && $1 !~ /^\*/ && $2 != "EQU" { count++ } END { print count }' "$tmp/test-program.mixal")
-if [ "$instructions" -gt 15 ] ||
+if [ "$instructions" -gt 14 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^BUFFER +ORIG \*\+14$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^N +ORIG \*\+1$' "$tmp/test-program.mixal" ||
+   grep -Eq ' STZ N$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 3: int buffer\[14\];$' "$tmp/test-program.mixal" ||
    grep -Eq '^(FAIL|LIMIT|MESSAGE|TMPA|TMPV|TMPR) ' "$tmp/test-program.mixal" ||
    grep -Eq '(MFRAME|D[0-9]+)\+0([^0-9]|$)' "$tmp/test-program.mixal" ||

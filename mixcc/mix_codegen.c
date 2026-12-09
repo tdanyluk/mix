@@ -647,6 +647,20 @@ static void expr_discard(Node *node) {
   if (node->kind == ND_NULL_EXPR)
     return;
   if (node->kind == ND_COMMA) {
+    if (node->lhs->kind == ND_MEMZERO &&
+        node->lhs->var->ty->kind == TY_INT &&
+        node->rhs->kind == ND_ASSIGN &&
+        node->rhs->lhs->kind == ND_VAR &&
+        node->rhs->lhs->var == node->lhs->var) {
+      Node *value = node->rhs->rhs;
+      while (value->kind == ND_CAST && value->ty->kind == TY_INT &&
+             value->lhs->ty->kind == TY_INT)
+        value = value->lhs;
+      if (value->kind == ND_NUM) {
+        expr_discard(node->rhs);
+        return;
+      }
+    }
     expr_discard(node->lhs);
     expr_discard(node->rhs);
     return;
