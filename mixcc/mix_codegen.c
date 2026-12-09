@@ -37,6 +37,7 @@ static bool need_tmpa;
 static bool need_tmpv;
 static bool need_tmpr;
 static char *last_store;
+static StringArray pending_labels;
 
 static bool uses_symbol(char *line, char *name) {
   size_t len = strlen(name);
@@ -62,6 +63,21 @@ static void emit(char *fmt, ...) {
   if (vsnprintf(line, (size_t)len + 1, fmt, ap) != len)
     error("formatting MIXAL instruction failed: %s", strerror(errno));
   va_end(ap);
+  if (optimize && line[0] == 'L' && isdigit((unsigned char)line[1])) {
+    char *end = line + 1;
+    while (isdigit((unsigned char)*end))
+      end++;
+    if (!strcmp(end, "     NOP")) {
+      char *name = strndup(line, end - line);
+      if (!name)
+        error("allocating MIXAL label failed: %s", strerror(errno));
+      strarray_push(&pending_labels, name);
+      free(last_store);
+      last_store = NULL;
+      free(line);
+      return;
+    }
+  }
   if (optimize && last_store && !strncmp(line, "        LDA ", 12) &&
       !strcmp(line + 12, last_store)) {
     free(line);
@@ -82,7 +98,17 @@ static void emit(char *fmt, ...) {
   need_tmpa |= uses_symbol(line, "TMPA");
   need_tmpv |= uses_symbol(line, "TMPV");
   need_tmpr |= uses_symbol(line, "TMPR");
-  fprintf(code, "%s\n", line);
+  bool attach = pending_labels.len && !strncmp(line, "        ", 8);
+  int aliases = pending_labels.len - attach;
+  for (int i = 0; i < aliases; i++)
+    fprintf(code, "%s     EQU *\n", pending_labels.data[i]);
+  if (attach)
+    fprintf(code, "%-8s%s\n", pending_labels.data[aliases], line + 8);
+  else
+    fprintf(code, "%s\n", line);
+  for (int i = 0; i < pending_labels.len; i++)
+    free(pending_labels.data[i]);
+  pending_labels.len = 0;
   free(line);
   code_words++;
 }

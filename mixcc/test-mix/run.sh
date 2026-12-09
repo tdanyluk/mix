@@ -124,6 +124,12 @@ if ! grep -q '^BOOT *ENT6 3999$' "$tmp/test-program.mixal"; then
   exit 1
 fi
 run flow 0000000001
+run labels 0000000001
+./mixcc -O1 test-mix/labels.c > "$tmp/test-program.mixal"
+if grep -Eq '(^| )NOP$' "$tmp/test-program.mixal"; then
+  echo "labels: unnecessary label-only NOP" >&2
+  exit 1
+fi
 run io 'B MIX TEST'
 run num 0000000001
 run num-overflow 'MIX ERROR'
