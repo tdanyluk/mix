@@ -4,7 +4,7 @@ typedef struct Constant Constant;
 struct Constant {
   Constant *next;
   long value;
-  int id;
+  char *name;
 };
 
 static FILE *code;
@@ -45,22 +45,27 @@ static int named_label(char *name) {
   return *id;
 }
 
-static int constant(long value) {
+static char *constant(long value) {
   if (value < -1073741823L || value > 1073741823L)
     error("MIX integer constant out of range: %ld", value);
   for (Constant *c = constants; c; c = c->next)
     if (c->value == value)
-      return c->id;
+      return c->name;
   Constant *c = calloc(1, sizeof(*c));
   c->value = value;
-  c->id = label();
+  if (value >= 0 && value <= 999999999L)
+    c->name = format("C%ld", value);
+  else if (value < 0 && value >= -99999999L)
+    c->name = format("CM%ld", -value);
+  else
+    c->name = format("K%d", label());
   c->next = constants;
   constants = c;
-  return c->id;
+  return c->name;
 }
 
 static void load_constant(long value) {
-  emit("        LDA C%d", constant(value));
+  emit("        LDA %s", constant(value));
 }
 
 static void check_type(Type *ty, Token *tok) {
@@ -177,7 +182,7 @@ static void byte_address_to_word(bool aligned) {
   emit("        STA TMPA");
   emit("        LDX TMPA");
   emit("        ENTA 0");
-  emit("        DIV C%d", constant(5));
+  emit("        DIV %s", constant(5));
   emit("        JOV FAIL");
   if (aligned)
     emit("        JXNZ FAIL");
@@ -189,7 +194,7 @@ static void byte_field(int id) {
   emit("        STX TMPR");
   emit("        LDA TMPR");
   emit("        INCA 1");
-  emit("        MUL C%d", constant(9));
+  emit("        MUL %s", constant(9));
   emit("        STX TMPR");
   emit("        LDA TMPR");
   emit("        STA B%d(4:4)", id);
@@ -200,11 +205,11 @@ static void narrow_char(void) {
   emit("        STA TMPA");
   emit("        LDX TMPA");
   emit("        SRA 5");
-  emit("        DIV C%d", constant(64));
+  emit("        DIV %s", constant(64));
   emit("        STX TMPA");
   emit("        LDA TMPA");
   emit("        JANN L%d", done);
-  emit("        ADD C%d", constant(64));
+  emit("        ADD %s", constant(64));
   emit("L%d     NOP", done);
 }
 
@@ -219,7 +224,7 @@ static void address(Node *node) {
     emit("        ENT1 %s", object_operand(node->var, node->tok, 0));
     emit("        ST1 TMPA");
     emit("        LDA TMPA");
-    emit("        MUL C%d", constant(5));
+    emit("        MUL %s", constant(5));
     emit("        STX TMPA");
     emit("        LDA TMPA");
     return;
@@ -727,7 +732,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   for (int i = 0; i < 12; i++)
     fprintf(out, "        CON 0\n");
   for (Constant *c = constants; c; c = c->next)
-    fprintf(out, "C%d      CON %ld\n", c->id, c->value);
+    fprintf(out, "%s      CON %ld\n", c->name, c->value);
   for (Obj *v = program; v; v = v->next) {
     if (v->is_function || !v->is_definition || v->init_data)
       continue;
