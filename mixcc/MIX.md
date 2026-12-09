@@ -14,16 +14,18 @@ make test-mix
 
 The `mixcc` driver takes one C source file and writes MIXAL to standard
 output. Pass `-O1` before the source file to enable conservative optimizations;
-constant folding is not performed by the MIX backend. `#include <mix.h>` provides the MIX builtins. The device argument to
+constant folding is not performed by the MIX backend. The emitted MIXAL includes
+function boundaries and C source line numbers as comments. `#include <mix.h>`
+provides the MIX builtins. The device argument to
 `in` and `out` must be a compile-time constant between 16 and 19; buffer sizes
 and alignment are specified in [mix.h](mix-include/mix.h). `chr` performs MIX's `CHAR`
 operation, storing the ten decimal digits of the magnitude in two words.
 `num` converts two words back to an integer, using the first word's sign
 and each byte modulo 10; overflow prints `MIX ERROR` and halts.
 
-For a simpler example with `12` hardcoded, run
+For an optimized example with `12` hardcoded, run
 [square-constant.sh](square-constant.sh), which compiles and runs
-[square-constant.c](examples/square-constant.c).
+[square-constant.c](examples/square-constant.c) with `-O1`.
 
 For a complete input/output example, run [square.sh](square.sh), which builds
 and runs [square.c](examples/square.c):

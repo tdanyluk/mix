@@ -511,6 +511,9 @@ static void expr(Node *node) {
 }
 
 static void stmt(Node *node) {
+  if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
+      node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
+    fprintf(code, "* C LINE %d\n", node->tok->line_no + node->tok->line_delta);
   switch (node->kind) {
   case ND_BLOCK:
     for (Node *n = node->body; n; n = n->next)
@@ -600,10 +603,12 @@ static void function(Obj *fn) {
   if (static_frame)
     main_frame_words = words;
   return_label = label();
+  fprintf(code, "* BEGIN FUNCTION %s\n", fn->name);
   if (static_frame) {
     emit("F%d     NOP", fn->offset);
     stmt(fn->body);
     emit("L%d     HLT", return_label);
+    fprintf(code, "* END FUNCTION %s\n", fn->name);
     static_frame = false;
     return;
   }
@@ -635,6 +640,7 @@ static void function(Obj *fn) {
   emit("        LD5 0,5");
   emit("        INC6 1");
   emit("        JSJ 0,1");
+  fprintf(code, "* END FUNCTION %s\n", fn->name);
 }
 
 void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {

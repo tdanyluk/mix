@@ -66,6 +66,18 @@ run errors 'MIX ERROR'
 run stack 'MIX ERROR'
 run unaligned 'MIX ERROR'
 run square-constant 0000000144 '' examples/square-constant.c
+./mixcc -O1 examples/square-constant.c > "$tmp/test-program.mixal"
+instructions=$(awk '/^START / { inside = 1 } /^LIMIT / { inside = 0 }
+  inside && $1 !~ /^\*/ { count++ } END { print count }' "$tmp/test-program.mixal")
+if [ "$instructions" -gt 24 ] ||
+   ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
+   ! grep -q ' CON 12$' "$tmp/test-program.mixal" ||
+   ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
+   ! grep -q '^\* C LINE ' "$tmp/test-program.mixal" ||
+   ! grep -q '^\* END FUNCTION main$' "$tmp/test-program.mixal"; then
+  echo "square-constant: missing optimization or source comments" >&2
+  exit 1
+fi
 run square 'N=
 N**2=0000000144' 12 examples/square.c
 run square 'N=
