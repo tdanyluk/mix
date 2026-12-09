@@ -15,6 +15,8 @@ static Obj *program;
 static HashMap labels;
 static int code_words;
 static bool optimize;
+static bool static_frame;
+static int main_frame_words;
 
 static void emit(char *fmt, ...) {
   va_list ap;
@@ -89,7 +91,8 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   if (!v->is_local && v->init_data)
     error_tok(tok, "initialized data and string literals are not supported");
   if (v->is_local)
-    return format("%d,5", v->offset + word);
+    return static_frame ? format("MFRAME+%d", v->offset + word)
+                        : format("%d,5", v->offset + word);
   if (v->is_definition)
     return format("D%d+%d", v->offset, word);
   error_tok(tok, "external variable is not defined");
@@ -103,6 +106,27 @@ static char *direct_address(Node *node, int word) {
   if (node->kind == ND_VAR && node->var->ty->kind == TY_ARRAY)
     return object_operand(node->var, node->tok, word);
   return NULL;
+}
+
+static bool has_user_call(Node *node) {
+  if (!node)
+    return false;
+  if (node->kind == ND_FUNCALL) {
+    if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function)
+      return true;
+    Obj *fn = node->lhs->var;
+    if (fn->is_definition ||
+        (strcmp(fn->name, "in") && strcmp(fn->name, "out") &&
+         strcmp(fn->name, "chr") && strcmp(fn->name, "num")))
+      return true;
+  }
+  return has_user_call(node->next) || has_user_call(node->lhs) ||
+         has_user_call(node->rhs) || has_user_call(node->cond) ||
+         has_user_call(node->then) || has_user_call(node->els) ||
+         has_user_call(node->init) || has_user_call(node->inc) ||
+         has_user_call(node->body) || has_user_call(node->args) ||
+         has_user_call(node->cas_addr) || has_user_call(node->cas_old) ||
+         has_user_call(node->cas_new) || has_user_call(node->atomic_expr);
 }
 
 static void push(void) {
@@ -163,12 +187,7 @@ static void address(Node *node) {
     check_type(node->var->ty, node->tok);
     if (!node->var->is_local && node->var->init_data)
       error_tok(node->tok, "initialized data and string literals are not supported");
-    if (node->var->is_local)
-      emit("        ENT1 %d,5", node->var->offset);
-    else if (node->var->is_definition)
-      emit("        ENT1 D%d", node->var->offset);
-    else
-      error_tok(node->tok, "external variable is not defined");
+    emit("        ENT1 %s", object_operand(node->var, node->tok, 0));
     emit("        ST1 TMPA");
     emit("        LDA TMPA");
     emit("        MUL C%d", constant(5));
@@ -343,7 +362,7 @@ static void expr(Node *node) {
   if (node->kind == ND_MEMZERO) {
     Obj *v = node->var;
     for (int i = 0; i < (v->ty->size + 4) / 5; i++)
-      emit("        STZ %d,5", v->offset + i);
+      emit("        STZ %s", object_operand(v, node->tok, i));
     emit("        ENTA 0");
     return;
   }
@@ -564,19 +583,31 @@ static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
   if (fn->ty->is_variadic)
     error_tok(fn->tok, "variadic functions are not supported");
+  static_frame = optimize && !strcmp(fn->name, "main") && !has_user_call(fn->body);
   int words = 0, nparams = 0;
   for (Obj *v = fn->locals; v; v = v->next) {
     if (v == fn->alloca_bottom)
       continue;
     check_type(v->ty, v->tok ? v->tok : fn->tok);
-    words += (v->ty->size + 4) / 5;
-    v->offset = -words;
+    int size = (v->ty->size + 4) / 5;
+    v->offset = static_frame ? words : -words - size;
+    words += size;
   }
   for (Obj *p = fn->params; p; p = p->next)
     nparams++;
   if (words > 3990 || nparams > 3990)
     error_tok(fn->tok, "function frame is too large for MIX");
+  if (static_frame)
+    main_frame_words = words;
   return_label = label();
+  if (static_frame) {
+    emit("F%d     NOP", fn->offset);
+    stmt(fn->body);
+    emit("        ENTA 0");
+    emit("L%d     HLT", return_label);
+    static_frame = false;
+    return;
+  }
   emit("F%d     ENT1 -%d,6", fn->offset, words + 2);
   emit("        CMP1 LIMIT");
   emit("        JLE FAIL");
@@ -637,7 +668,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   if (fclose(code))
     error("closing code buffer: %s", strerror(errno));
 
-  int image_words = 17 + code_words;
+  int image_words = 17 + code_words + main_frame_words;
   for (Constant *c = constants; c; c = c->next)
     image_words++;
   for (Obj *v = program; v; v = v->next) {
@@ -665,6 +696,11 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     int words = (v->ty->size + 4) / 5;
     fprintf(out, "D%d      CON 0\n", v->offset);
     for (int i = 1; i < words; i++)
+      fprintf(out, "        CON 0\n");
+  }
+  if (main_frame_words) {
+    fprintf(out, "MFRAME  CON 0\n");
+    for (int i = 1; i < main_frame_words; i++)
       fprintf(out, "        CON 0\n");
   }
   if (fwrite(body, 1, len, out) != len)

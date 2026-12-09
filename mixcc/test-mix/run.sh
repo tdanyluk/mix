@@ -56,6 +56,7 @@ run bytes 0000000001
 run functions 0000000001
 run optimize 0000000001
 run direct-builtins 0000000001
+run main-recursion 0000000005
 run flow 0000000001
 run io 'B MIX TEST'
 run num 0000000001
