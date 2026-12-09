@@ -58,6 +58,13 @@ run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001
 run dynamic-char 0000000001
+run word-array 0000000001
+./mixcc -O1 test-mix/word-array.c > "$tmp/test-program.mixal"
+if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
+   ! grep -Eq ' LDA VALUES,1$' "$tmp/test-program.mixal"; then
+  echo "word-array: missing direct or indexed word access" >&2
+  exit 1
+fi
 run div-operands 0000000001
 ./mixcc -O1 test-mix/div-operands.c > "$tmp/test-program.mixal"
 if awk '/ DIV / { divided = 1; next } divided && / JOV FAIL$/ { exit 1 }

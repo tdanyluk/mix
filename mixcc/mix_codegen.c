@@ -229,6 +229,8 @@ static char *object_operand(Obj *v, Token *tok, int word) {
 
 static Node *strip_address_casts(Node *node) {
   while (node->kind == ND_CAST &&
+         !(node->ty->kind == TY_INT && node->ty->is_unsigned) &&
+         !(node->lhs->ty->kind == TY_INT && node->lhs->ty->is_unsigned) &&
          (node->ty->kind == TY_INT || node->ty->kind == TY_PTR) &&
          (node->lhs->ty->kind == TY_INT || node->lhs->ty->kind == TY_PTR ||
           node->lhs->ty->kind == TY_ARRAY))
@@ -236,27 +238,36 @@ static Node *strip_address_casts(Node *node) {
   return node;
 }
 
-static bool char_array_sum(Node *node, Obj **array, Node **index) {
+static bool array_sum(Node *node, TypeKind kind, Obj **array, Node **index) {
   Node *sum = strip_address_casts(node);
   if (sum->kind != ND_ADD)
     return false;
   Node *base = strip_address_casts(sum->lhs);
   Node *scaled = strip_address_casts(sum->rhs);
   if (base->kind != ND_VAR || base->var->ty->kind != TY_ARRAY ||
-      base->var->ty->base->kind != TY_CHAR || scaled->kind != ND_MUL)
+      base->var->ty->base->kind != kind || scaled->kind != ND_MUL)
     return false;
   Node *offset = strip_address_casts(scaled->lhs);
   Node *size = strip_address_casts(scaled->rhs);
-  if (size->kind != ND_NUM || size->val != 1)
+  if (size->kind != ND_NUM || size->val != base->var->ty->base->size)
     return false;
   *array = base->var;
   *index = offset;
   return true;
 }
 
+static bool char_array_sum(Node *node, Obj **array, Node **index) {
+  return array_sum(node, TY_CHAR, array, index);
+}
+
 static bool char_array_index(Node *node, Obj **array, Node **index) {
   return node->kind == ND_DEREF && node->ty->kind == TY_CHAR &&
          char_array_sum(node->lhs, array, index);
+}
+
+static bool int_array_index(Node *node, Obj **array, Node **index) {
+  return node->kind == ND_DEREF && node->ty->kind == TY_INT &&
+         !node->ty->is_unsigned && array_sum(node->lhs, TY_INT, array, index);
 }
 
 static char *direct_address(Node *node, int word) {
@@ -298,6 +309,31 @@ static Node *integer_operand(Node *node) {
          node->lhs->ty->kind == TY_INT)
     node = node->lhs;
   return node;
+}
+
+static bool simple_int_index(Node *index) {
+  return index->kind == ND_VAR && index->ty->kind == TY_INT &&
+         !index->ty->is_unsigned;
+}
+
+static bool simple_int_value(Node *node) {
+  if (node->kind == ND_CAST && node->ty->kind == TY_INT &&
+      node->lhs->ty->kind == TY_INT)
+    return simple_int_value(node->lhs);
+  if (node->kind == ND_NUM || (node->kind == ND_VAR && node->ty->kind == TY_INT))
+    return !node->ty->is_unsigned;
+  if (node->kind == ND_DEREF) {
+    Obj *array;
+    Node *index;
+    return int_array_index(node, &array, &index) &&
+           (simple_int_index(index) ||
+            (index->kind == ND_NUM && index->val >= 0 &&
+             index->val < array->ty->array_len));
+  }
+  if (node->kind == ND_ADD || node->kind == ND_SUB || node->kind == ND_MUL ||
+      node->kind == ND_DIV || node->kind == ND_MOD)
+    return simple_int_value(node->lhs) && simple_int_value(node->rhs);
+  return false;
 }
 
 static bool fits_char(Node *node) {
@@ -418,6 +454,16 @@ static char *indexed_char_address(Obj *array, Node *index, Token *tok) {
   emit("        DIV %s", constant(5));
   emit("        STA TMPA");
   emit("        LD1 TMPA");
+  if (array->is_local && !static_frame) {
+    emit("        INC1 %s", base);
+    return "0,1";
+  }
+  return format("%s,1", base);
+}
+
+static char *indexed_int_address(Obj *array, Node *index, Token *tok) {
+  emit("        LD1 %s", object_operand(index->var, index->tok, 0));
+  char *base = object_operand(array, tok, 0);
   if (array->is_local && !static_frame) {
     emit("        INC1 %s", base);
     return "0,1";
@@ -637,6 +683,21 @@ static void expr(Node *node) {
     return;
   case ND_VAR:
   case ND_DEREF:
+    if (optimize && node->ty->kind == TY_INT) {
+      Obj *array;
+      Node *index;
+      if (int_array_index(node, &array, &index)) {
+        if (index->kind == ND_NUM && index->val >= 0 &&
+            index->val < array->ty->array_len) {
+          emit("        LDA %s", object_operand(array, node->tok, index->val));
+          return;
+        }
+        if (simple_int_index(index)) {
+          emit("        LDA %s", indexed_int_address(array, index, node->tok));
+          return;
+        }
+      }
+    }
     if (optimize && node->ty->kind == TY_CHAR) {
       char *operand;
       int field;
@@ -666,6 +727,23 @@ static void expr(Node *node) {
     address(node->lhs);
     return;
   case ND_ASSIGN:
+    if (optimize && node->ty->kind == TY_INT) {
+      Obj *array;
+      Node *index;
+      if (int_array_index(node->lhs, &array, &index)) {
+        if (index->kind == ND_NUM && index->val >= 0 &&
+            index->val < array->ty->array_len) {
+          expr(node->rhs);
+          emit("        STA %s", object_operand(array, node->tok, index->val));
+          return;
+        }
+        if (simple_int_index(index) && simple_int_value(node->rhs)) {
+          expr(node->rhs);
+          emit("        STA %s", indexed_int_address(array, index, node->tok));
+          return;
+        }
+      }
+    }
     if (optimize && node->ty->kind == TY_CHAR) {
       char *operand;
       int field;
