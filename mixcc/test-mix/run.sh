@@ -76,6 +76,11 @@ fi
 run main-recursion 0000000005
 run main-return 0000000005 0000000005
 run main-return 0000000006 0000000006
+./mixcc -O1 test-mix/main-return.c > "$tmp/test-program.mixal"
+if ! grep -q '^START *ENT6 3999$' "$tmp/test-program.mixal"; then
+  echo "main-return: missing stack setup" >&2
+  exit 1
+fi
 run flow 0000000001
 run io 'B MIX TEST'
 run num 0000000001
@@ -86,9 +91,10 @@ run stack 'MIX ERROR'
 run unaligned 'MIX ERROR'
 run square-constant 0000000144 '' examples/square-constant.c
 ./mixcc -O1 examples/square-constant.c > "$tmp/test-program.mixal"
-instructions=$(awk '/^START / { inside = 1 } /^LIMIT |^ *END / { inside = 0 }
+instructions=$(awk '/^\* BEGIN PROGRAM CODE$/ { inside = 1; next }
+  /^LIMIT |^ *END / { inside = 0 }
   inside && $1 !~ /^\*/ && $2 != "EQU" { count++ } END { print count }' "$tmp/test-program.mixal")
-if [ "$instructions" -gt 13 ] ||
+if [ "$instructions" -gt 11 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^BUFFER +ORIG \*\+14$' "$tmp/test-program.mixal" ||
@@ -100,6 +106,7 @@ if [ "$instructions" -gt 13 ] ||
    ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 6: int n = 12;$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 9: return 0;$' "$tmp/test-program.mixal" ||
+   grep -Eq '^START +ENT6| JMP F[0-9]+$' "$tmp/test-program.mixal" ||
    grep -Eq ' JMP L[0-9]+$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* END FUNCTION main$' "$tmp/test-program.mixal"; then
   echo "square-constant: missing optimization or source comments" >&2

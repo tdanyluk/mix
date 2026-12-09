@@ -25,6 +25,7 @@ static int code_words;
 static bool optimize;
 static bool static_frame;
 static int main_frame_words;
+static bool main_uses_stack;
 static char *last_source_line;
 static File *source_file;
 static char *source_position;
@@ -279,6 +280,8 @@ static void source_comment(FILE *out, Token *tok) {
 }
 
 static void push(void) {
+  if (static_frame)
+    main_uses_stack = true;
   emit("        CMP6 LIMIT");
   emit("        JLE FAIL");
   emit("        STA 0,6");
@@ -887,12 +890,6 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   code = open_memstream(&body, &len);
   if (!code)
     error("open_memstream: %s", strerror(errno));
-  emit("START   ENT6 3999");
-  if (!direct_main)
-    emit("        ENT5 0");
-  emit("        JMP F%d", main_fn->offset);
-  if (!direct_main)
-    emit("        HLT");
   for (Obj *fn = program; fn; fn = fn->next)
     if (fn->is_function && fn->is_definition)
       function(fn);
@@ -905,7 +902,9 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   if (fclose(code))
     error("closing code buffer: %s", strerror(errno));
 
-  int image_words = code_words + main_frame_words +
+  bool needs_startup = !direct_main || main_uses_stack;
+  int startup_words = needs_startup ? (direct_main ? 2 : 4) : 0;
+  int image_words = code_words + startup_words + main_frame_words +
                     (!optimize || need_tmpa) + (!optimize || need_tmpv) +
                     (!optimize || need_tmpr) + 14 * (!optimize || need_fail);
   for (Constant *c = constants; c; c = c->next)
@@ -953,8 +952,19 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
       fprintf(out, "%s      ORIG *+%d\n", object_label(v), (v->ty->size + 4) / 5);
     }
   }
+  fprintf(out, "* BEGIN PROGRAM CODE\n");
+  if (needs_startup) {
+    fprintf(out, "START   ENT6 3999\n");
+    if (!direct_main)
+      fprintf(out, "        ENT5 0\n");
+    fprintf(out, "        JMP F%d\n", main_fn->offset);
+    if (!direct_main)
+      fprintf(out, "        HLT\n");
+  }
   if (fwrite(body, 1, len, out) != len)
     error("writing MIXAL output failed");
+  if (!needs_startup)
+    fprintf(out, "START   EQU F%d\n", main_fn->offset);
   fprintf(out, "        END START\n");
   free(body);
 }
