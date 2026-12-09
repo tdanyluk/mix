@@ -59,6 +59,14 @@ run direct-builtins 0000000001
 run direct-char 0000000001
 run dynamic-char 0000000001
 run div-operands 0000000001
+./mixcc -O1 test-mix/div-operands.c > "$tmp/test-program.mixal"
+if awk '/ DIV / { divided = 1; next } divided && / JOV FAIL$/ { exit 1 }
+  { divided = 0 }' "$tmp/test-program.mixal"; then
+  :
+else
+  echo "div-operands: unnecessary division overflow check" >&2
+  exit 1
+fi
 run binary-operands 0000000001
 run branches 0000000001
 run reserved 0000000001

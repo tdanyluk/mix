@@ -391,7 +391,8 @@ static void byte_address_to_word(bool aligned) {
   emit("        LDX TMPA");
   emit("        ENTA 0");
   emit("        DIV %s", constant(5));
-  emit("        JOV FAIL");
+  if (!optimize)
+    emit("        JOV FAIL");
   if (aligned)
     emit("        JXNZ FAIL");
   emit("        STA TMPA");
@@ -415,7 +416,6 @@ static char *indexed_char_address(Obj *array, Node *index, Token *tok) {
   emit("        LDX TMPA");
   emit("        ENTA 0");
   emit("        DIV %s", constant(5));
-  emit("        JOV FAIL");
   emit("        STA TMPA");
   emit("        LD1 TMPA");
   if (array->is_local && !static_frame) {
@@ -781,8 +781,9 @@ static void expr(Node *node) {
       if (!literal)
         emit("        LDA TMPA");
       emit("        SRA 5");
+      // The one-word dividend and nonzero divisor cannot overflow DIV.
+      // An earlier signed overflow is undefined by C, even though MIX's flag is sticky.
       emit("        DIV %s", operand);
-      emit("        JOV FAIL");
       if (node->kind == ND_MOD) {
         if (literal && rhs->val > 0) {
           emit("        SLAX 5");
@@ -853,7 +854,8 @@ static void expr(Node *node) {
     emit("        LDA TMPA");
     emit("        SRA 5");
     emit("        DIV TMPV");
-    emit("        JOV FAIL");
+    if (!optimize)
+      emit("        JOV FAIL");
     if (node->kind == ND_MOD) {
       emit("        STX TMPA");
       emit("        LDA TMPA");
