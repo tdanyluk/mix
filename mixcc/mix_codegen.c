@@ -167,6 +167,8 @@ static void name_object(Obj *v) {
   if (!len || len > 10 || !isalpha((unsigned char)name[0]))
     return;
   char *upper = strdup(name);
+  if (!upper)
+    error("allocating MIXAL label failed: %s", strerror(errno));
   for (int i = 0; i < len; i++) {
     if (!isalnum((unsigned char)upper[i])) {
       free(upper);
@@ -192,6 +194,8 @@ static void name_object(Obj *v) {
       return;
     }
   ObjectLabel *p = calloc(1, sizeof(*p));
+  if (!p)
+    error("allocating MIXAL label failed: %s", strerror(errno));
   p->obj = v;
   p->name = upper;
   p->next = object_labels;
@@ -202,6 +206,8 @@ static char *object_label(Obj *v) {
   for (ObjectLabel *p = object_labels; p; p = p->next)
     if (p->obj == v)
       return p->name;
+  if (v->is_function)
+    return format("F%d", v->offset);
   return v->is_local ? format("M%d", v->offset) : format("D%d", v->offset);
 }
 
@@ -509,7 +515,7 @@ static void call(Node *node, bool discard_result) {
     push();
     n++;
   }
-  emit("        JMP F%d", fn->offset);
+  emit("        JMP %s", object_label(fn));
   if (n)
     emit("        INC6 %d", n);
 }
@@ -824,7 +830,7 @@ static void function(Obj *fn) {
   if (static_frame) {
     fprintf(code, "START   EQU *\n");
     if (main_referenced)
-      fprintf(code, "F%d     EQU *\n", fn->offset);
+      fprintf(code, "%s     EQU *\n", object_label(fn));
     stmt(fn->body);
     Node *last = fn->body->body;
     while (last && last->next)
@@ -836,7 +842,7 @@ static void function(Obj *fn) {
     return;
   }
   if (leaf) {
-    emit("F%d     STJ TMPA", fn->offset);
+    emit("%s     STJ TMPA", object_label(fn));
     emit("        LD2 TMPA(0:2)");
     if (!words) {
       stmt(fn->body);
@@ -847,7 +853,7 @@ static void function(Obj *fn) {
     }
     emit("        ENT1 -%d,6", words + 1);
   } else {
-    emit("F%d     ENT1 -%d,6", fn->offset, words + 2);
+    emit("%s     ENT1 -%d,6", object_label(fn), words + 2);
   }
   emit("        CMP1 LIMIT");
   emit("        JLE FAIL");
@@ -891,7 +897,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     v->offset = label();
     if (v->is_function && v->is_definition && !strcmp(v->name, "main"))
       main_fn = v;
-    if (!v->is_function && v->is_definition && v->ty->kind == TY_ARRAY)
+    if (v->is_definition && (v->is_function || v->ty->kind == TY_ARRAY))
       name_object(v);
   }
   if (!main_fn || main_fn->params)
@@ -977,7 +983,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     if (direct_main)
       fprintf(out, "        JMP START\n");
     else
-      fprintf(out, "        JMP F%d\n", main_fn->offset);
+      fprintf(out, "        JMP %s\n", object_label(main_fn));
     if (!direct_main)
       fprintf(out, "        HLT\n");
   }

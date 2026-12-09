@@ -68,6 +68,13 @@ if ! grep -q ' ENTA 4095$' "$tmp/test-program.mixal" ||
 fi
 run leaf '0000000003
 0000000005'
+run function-labels 0000000010
+./mixcc -O1 test-mix/function-labels.c > "$tmp/test-program.mixal"
+if ! grep -Eq '^FOO +STJ TMPA$' "$tmp/test-program.mixal" ||
+   ! grep -Eq '^F[0-9]+ +STJ TMPA$' "$tmp/test-program.mixal"; then
+  echo "function-labels: missing readable or fallback function label" >&2
+  exit 1
+fi
 ./mixcc -O1 test-mix/leaf.c > "$tmp/test-program.mixal"
 if ! awk '
   /^\* BEGIN FUNCTION output_value$/ { inside = 1; next }

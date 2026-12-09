@@ -17,9 +17,9 @@ output. Pass `-O1` before the source file to enable conservative optimizations;
 constant folding is not performed by the MIX backend. The emitted MIXAL includes
 function boundaries and numbered C source lines as comments. `#include <mix.h>`
 provides the MIX builtins. Constant labels reflect their value when it fits in
-a ten-character MIXAL symbol; larger values use generated labels. Global arrays
-and statically allocated main locals use their C names where possible, with
-generated names for unsupported or conflicting symbols. The device argument to
+a ten-character MIXAL symbol; larger values use generated labels. Functions,
+global arrays, and statically allocated main locals use their C names where
+possible, with generated names for unsupported or conflicting symbols. The device argument to
 `in` and `out` must be a compile-time constant between 16 and 19; buffer sizes
 and alignment are specified in [mix.h](mix-include/mix.h). `chr` performs MIX's `CHAR`
 operation, storing the ten decimal digits of the magnitude in two words.
