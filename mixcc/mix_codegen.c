@@ -18,6 +18,9 @@ static bool optimize;
 static bool static_frame;
 static int main_frame_words;
 static char *last_source_line;
+static File *source_file;
+static char *source_position;
+static int source_line_number;
 
 static void emit(char *fmt, ...) {
   va_list ap;
@@ -139,10 +142,20 @@ static void source_comment(Token *tok) {
   if (start == last_source_line)
     return;
   last_source_line = start;
+  if (source_file != tok->file || start < source_position) {
+    source_file = tok->file;
+    source_position = source_file->contents;
+    source_line_number = 1;
+  }
+  while (source_position < start)
+    if (*source_position++ == '\n')
+      source_line_number++;
   char *end = start;
   while (*end && *end != '\n')
     end++;
-  fprintf(code, "* C: %.*s\n", (int)(end - start), start);
+  while (start < end && (*start == ' ' || *start == '\t'))
+    start++;
+  fprintf(code, "* line %d: %.*s\n", source_line_number, (int)(end - start), start);
 }
 
 static void push(void) {
