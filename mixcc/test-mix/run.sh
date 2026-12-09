@@ -14,8 +14,10 @@ ${CXX:-c++} -std=c++17 -O2 ../mix.cc -o "$tmp/test-emulator"
 run() {
   name=$1
   expected=$2
-  ./mixcc "test-mix/$name.c" > "$tmp/test-program.mixal"
-  printf 'A MIX TEST\n' |
+  input=${3-"A MIX TEST"}
+  source=${4-"test-mix/$name.c"}
+  ./mixcc "$source" > "$tmp/test-program.mixal"
+  printf '%s\n' "$input" |
     timeout 10 "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
   if [ -s "$tmp/test-error" ]; then
     cat "$tmp/test-error" >&2
@@ -54,6 +56,15 @@ run num-unaligned 'MIX ERROR'
 run errors 'MIX ERROR'
 run stack 'MIX ERROR'
 run unaligned 'MIX ERROR'
+run square-constant 0000000144 '' examples/square-constant.c
+run square 'N=
+N**2=0000000144' 12 examples/square.c
+run square 'N=
+N**2=0000000144' '12ABC' examples/square.c
+run square 'N=
+N**2=0000000000' 0 examples/square.c
+run square 'N=
+N**2=1073676289' 32767 examples/square.c
 reject unsupported 'only unsigned char is supported'
 reject bad-device 'device must be a constant'
 reject oversize 'do not fit in MIX memory'

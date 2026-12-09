@@ -20,6 +20,24 @@ operation, storing the ten decimal digits of the magnitude in two words.
 `num` converts two words back to an integer, using the first word's sign
 and each byte modulo 10; overflow prints `MIX ERROR` and halts.
 
+For a simpler example with `12` hardcoded, run
+[square-constant.sh](square-constant.sh), which compiles and runs
+[square-constant.c](examples/square-constant.c).
+
+For a complete input/output example, run [square.sh](square.sh), which builds
+and runs [square.c](examples/square.c):
+
+```sh
+printf '12\n' | ./square.sh
+```
+
+The program prints `N=` as a prompt and `N**2=0000000144` as the result.
+MIX's character set has neither lowercase letters nor `^`. The example parses
+leading decimal digits without padding, stopping at the first non-digit. It
+does not validate input or check for overflow; use values from 0 to 32767.
+The emulator reads one 70-character terminal block and warns if it truncates
+a longer line.
+
 The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
 (-1073741823 through 1073741823). A word is five bytes; `sizeof(int)` and

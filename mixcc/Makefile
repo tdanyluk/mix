@@ -14,6 +14,10 @@ mix-build/%.o: %.c chibicc.h
 	mkdir -p mix-build
 	$(CC) $(CFLAGS) -DMIX_TARGET -c -o $@ $<
 
+mix-build/mix: ../mix.cc
+	mkdir -p mix-build
+	$(CXX) -std=c++17 -O2 -o $@ $<
+
 test-mix: mixcc
 	CXX="$(CXX)" sh test-mix/run.sh
 
