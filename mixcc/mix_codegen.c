@@ -460,9 +460,9 @@ static void store(Type *ty, Token *tok) {
   }
 }
 
-static void comparison(char *jump) {
+static void comparison(char *jump, char *operand) {
   int yes = label(), end = label();
-  emit("        CMPA TMPV");
+  emit("        CMPA %s", operand);
   emit("        %s L%d", jump, yes);
   emit("        ENTA 0");
   emit("        JMP L%d", end);
@@ -729,13 +729,40 @@ static void expr(Node *node) {
       return;
     }
   }
-  if (optimize && node->kind == ND_MUL) {
+  if (optimize && (node->kind == ND_ADD || node->kind == ND_SUB ||
+                   node->kind == ND_MUL || node->kind == ND_EQ ||
+                   node->kind == ND_NE || node->kind == ND_LT ||
+                   node->kind == ND_LE)) {
     Node *rhs = integer_operand(node->rhs);
-    if (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT) {
-      char *operand = object_operand(rhs->var, rhs->tok, 0);
+    if (rhs->kind == ND_NUM || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
+      if (rhs->kind == ND_NUM &&
+          (rhs->val < -1073741823LL || rhs->val > 1073741823LL))
+        error_tok(rhs->tok, "integer literal out of MIX range");
+      bool immediate = rhs->kind == ND_NUM && rhs->val >= -4095 &&
+                       rhs->val <= 4095 &&
+                       (node->kind == ND_ADD || node->kind == ND_SUB);
+      char *operand = immediate ? NULL :
+                      rhs->kind == ND_NUM ? constant(rhs->val) :
+                      object_operand(rhs->var, rhs->tok, 0);
       expr(node->lhs);
-      emit("        MUL %s", operand);
-      emit("        SLAX 5");
+      switch (node->kind) {
+      case ND_ADD:
+      case ND_SUB:
+        if (immediate)
+          emit("        %s %ld", node->kind == ND_ADD ? "INCA" : "DECA", rhs->val);
+        else
+          emit("        %s %s", node->kind == ND_ADD ? "ADD" : "SUB", operand);
+        break;
+      case ND_MUL:
+        emit("        MUL %s", operand);
+        emit("        SLAX 5");
+        break;
+      case ND_EQ: comparison("JE", operand); break;
+      case ND_NE: comparison("JNE", operand); break;
+      case ND_LT: comparison("JL", operand); break;
+      case ND_LE: comparison("JLE", operand); break;
+      default: unreachable();
+      }
       return;
     }
   }
@@ -767,10 +794,10 @@ static void expr(Node *node) {
       emit("        LDA TMPA");
     }
     break;
-  case ND_EQ: comparison("JE"); break;
-  case ND_NE: comparison("JNE"); break;
-  case ND_LT: comparison("JL"); break;
-  case ND_LE: comparison("JLE"); break;
+  case ND_EQ: comparison("JE", "TMPV"); break;
+  case ND_NE: comparison("JNE", "TMPV"); break;
+  case ND_LT: comparison("JL", "TMPV"); break;
+  case ND_LE: comparison("JLE", "TMPV"); break;
   default: unreachable();
   }
 }

@@ -58,6 +58,7 @@ run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001
 run div-operands 0000000001
+run binary-operands 0000000001
 run reserved 0000000001
 run object-labels 0000000001
 run initializers 0000000001
