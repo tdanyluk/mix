@@ -7,8 +7,16 @@ struct Constant {
   char *name;
 };
 
+typedef struct ObjectLabel ObjectLabel;
+struct ObjectLabel {
+  ObjectLabel *next;
+  Obj *obj;
+  char *name;
+};
+
 static FILE *code;
 static Constant *constants;
+static ObjectLabel *object_labels;
 static int next_id;
 static int return_label;
 static Obj *program;
@@ -27,6 +35,15 @@ static bool need_tmpa;
 static bool need_tmpv;
 static bool need_tmpr;
 
+static bool uses_symbol(char *line, char *name) {
+  size_t len = strlen(name);
+  for (char *p = line; (p = strstr(p, name)); p++)
+    if ((p == line || !isalnum((unsigned char)p[-1])) &&
+        !isalnum((unsigned char)p[len]))
+      return true;
+  return false;
+}
+
 static void emit(char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -42,11 +59,11 @@ static void emit(char *fmt, ...) {
   if (vsnprintf(line, (size_t)len + 1, fmt, ap) != len)
     error("formatting MIXAL instruction failed: %s", strerror(errno));
   va_end(ap);
-  need_fail |= strstr(line, " FAIL") != NULL;
-  need_limit |= strstr(line, " LIMIT") != NULL;
-  need_tmpa |= strstr(line, "TMPA") != NULL;
-  need_tmpv |= strstr(line, "TMPV") != NULL;
-  need_tmpr |= strstr(line, "TMPR") != NULL;
+  need_fail |= uses_symbol(line, "FAIL");
+  need_limit |= uses_symbol(line, "LIMIT");
+  need_tmpa |= uses_symbol(line, "TMPA");
+  need_tmpv |= uses_symbol(line, "TMPV");
+  need_tmpr |= uses_symbol(line, "TMPR");
   fprintf(code, "%s\n", line);
   free(line);
   code_words++;
@@ -114,6 +131,59 @@ static void check_type(Type *ty, Token *tok) {
   error_tok(tok, "type is not supported by the MIX target");
 }
 
+static bool digits_only(char *s) {
+  if (!*s)
+    return false;
+  for (; *s; s++)
+    if (!isdigit((unsigned char)*s))
+      return false;
+  return true;
+}
+
+static void name_object(Obj *v) {
+  char *name = v->name;
+  int len = strlen(name);
+  if (!len || len > 10 || !isalpha((unsigned char)name[0]))
+    return;
+  char *upper = strdup(name);
+  for (int i = 0; i < len; i++) {
+    if (!isalnum((unsigned char)upper[i])) {
+      free(upper);
+      return;
+    }
+    upper[i] = toupper((unsigned char)upper[i]);
+  }
+  char *reserved[] = {"START", "FAIL", "LIMIT", "MESSAGE", "MFRAME",
+                      "TMPA", "TMPV", "TMPR"};
+  for (int i = 0; i < sizeof(reserved) / sizeof(*reserved); i++)
+    if (!strcmp(upper, reserved[i])) {
+      free(upper);
+      return;
+    }
+  if ((strchr("BCDFKLM", upper[0]) && digits_only(upper + 1)) ||
+      (upper[0] == 'C' && upper[1] == 'M' && digits_only(upper + 2))) {
+    free(upper);
+    return;
+  }
+  for (ObjectLabel *p = object_labels; p; p = p->next)
+    if (!strcmp(p->name, upper)) {
+      free(upper);
+      return;
+    }
+  ObjectLabel *p = calloc(1, sizeof(*p));
+  p->obj = v;
+  p->name = upper;
+  p->next = object_labels;
+  object_labels = p;
+}
+
+static char *object_label(Obj *v) {
+  for (ObjectLabel *p = object_labels; p; p = p->next)
+    if (p->obj == v)
+      return p->name;
+  return v->is_local ? format("M%d", v->offset) : format("D%d", v->offset);
+}
+
 static char *object_operand(Obj *v, Token *tok, int word) {
   if (v->is_function)
     error_tok(tok, "function pointers are not supported");
@@ -123,12 +193,10 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   if (v->is_local) {
     if (!static_frame)
       return format("%d,5", v->offset + word);
-    if (!v->offset && !word)
-      return "MFRAME";
-    return format("MFRAME+%d", v->offset + word);
+    return word ? format("%s+%d", object_label(v), word) : object_label(v);
   }
   if (v->is_definition)
-    return word ? format("D%d+%d", v->offset, word) : format("D%d", v->offset);
+    return word ? format("%s+%d", object_label(v), word) : object_label(v);
   error_tok(tok, "external variable is not defined");
 }
 
@@ -169,7 +237,7 @@ static bool has_user_call(Node *node) {
          has_user_call(node->cas_new) || has_user_call(node->atomic_expr);
 }
 
-static void source_comment(Token *tok) {
+static void source_comment(FILE *out, Token *tok) {
   while (tok->origin)
     tok = tok->origin;
   char *start = tok->loc;
@@ -191,7 +259,7 @@ static void source_comment(Token *tok) {
     end++;
   while (start < end && (*start == ' ' || *start == '\t'))
     start++;
-  fprintf(code, "* %d: %.*s\n", source_line_number, (int)(end - start), start);
+  fprintf(out, "* %d: %.*s\n", source_line_number, (int)(end - start), start);
 }
 
 static void push(void) {
@@ -601,7 +669,7 @@ static void expr_discard(Node *node) {
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
-    source_comment(node->tok);
+    source_comment(code, node->tok);
   switch (node->kind) {
   case ND_BLOCK:
     for (Node *n = node->body; n; n = n->next)
@@ -696,6 +764,8 @@ static void function(Obj *fn) {
     int size = (v->ty->size + 4) / 5;
     v->offset = static_frame ? words : -words - size;
     words += size;
+    if (static_frame)
+      name_object(v);
   }
   for (Obj *p = fn->params; p; p = p->next)
     nparams++;
@@ -775,6 +845,8 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     v->offset = label();
     if (v->is_function && v->is_definition && !strcmp(v->name, "main"))
       main_fn = v;
+    if (!v->is_function && v->is_definition && v->ty->kind == TY_ARRAY)
+      name_object(v);
   }
   if (!main_fn || main_fn->params)
     error("MIX program requires main(void)");
@@ -833,14 +905,24 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   }
   for (Constant *c = constants; c; c = c->next)
     fprintf(out, "%s      CON %ld\n", c->name, c->value);
+  last_source_line = NULL;
   for (Obj *v = program; v; v = v->next) {
     if (v->is_function || !v->is_definition || v->init_data)
       continue;
     int words = (v->ty->size + 4) / 5;
-    fprintf(out, "D%d      ORIG *+%d\n", v->offset, words);
+    if (v->tok)
+      source_comment(out, v->tok);
+    fprintf(out, "%s      ORIG *+%d\n", object_label(v), words);
   }
-  if (main_frame_words)
-    fprintf(out, "MFRAME  ORIG *+%d\n", main_frame_words);
+  if (main_frame_words) {
+    for (Obj *v = main_fn->locals; v; v = v->next) {
+      if (v == main_fn->alloca_bottom)
+        continue;
+      if (v->tok)
+        source_comment(out, v->tok);
+      fprintf(out, "%s      ORIG *+%d\n", object_label(v), (v->ty->size + 4) / 5);
+    }
+  }
   if (fwrite(body, 1, len, out) != len)
     error("writing MIXAL output failed");
   fprintf(out, "        END START\n");
