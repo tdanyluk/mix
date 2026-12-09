@@ -189,6 +189,11 @@ if ! awk '/ DIV C2$/ { getline; if ($1 == "JXNZ") found = 1 }
   echo "euler-2: missing direct remainder branch" >&2
   exit 1
 fi
+if ! awk '/ CMPA C4000000$/ { getline; getline; if ($1 != "LDA") found = 1 }
+  END { exit !found }' "$tmp/test-program.mixal"; then
+  echo "euler-2: redundant accumulator reload" >&2
+  exit 1
+fi
 run euler-3 0000006857 '' examples/euler-3.c
 reject unsupported 'only unsigned char is supported'
 reject bad-device 'device must be a constant'

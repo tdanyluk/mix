@@ -48,6 +48,20 @@ static bool uses_symbol(char *line, char *name) {
   return false;
 }
 
+static bool preserves_accumulator(char *line) {
+  char *ops[] = {"CMPA", "JAZ", "JANZ", "JAN", "JANN", "JAP", "JANP",
+                 "JE", "JNE", "JL", "JLE", "JG", "JGE"};
+  if (strncmp(line, "        ", 8))
+    return false;
+  line += 8;
+  for (int i = 0; i < sizeof(ops) / sizeof(*ops); i++) {
+    size_t len = strlen(ops[i]);
+    if (!strncmp(line, ops[i], len) && line[len] == ' ')
+      return true;
+  }
+  return false;
+}
+
 static void emit(char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -83,9 +97,12 @@ static void emit(char *fmt, ...) {
     free(line);
     return;
   }
-  free(last_store);
-  last_store = NULL;
-  if (optimize && !strncmp(line, "        STA ", 12)) {
+  if (!optimize || !preserves_accumulator(line)) {
+    free(last_store);
+    last_store = NULL;
+  }
+  if (optimize && (!strncmp(line, "        STA ", 12) ||
+                   !strncmp(line, "        LDA ", 12))) {
     char *operand = line + 12;
     if (*operand && strspn(operand, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == strlen(operand)) {
       last_store = strdup(operand);
