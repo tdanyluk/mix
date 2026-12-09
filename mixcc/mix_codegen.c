@@ -26,6 +26,7 @@ static bool optimize;
 static bool static_frame;
 static int main_frame_words;
 static bool main_uses_stack;
+static bool main_referenced;
 static char *last_source_line;
 static File *source_file;
 static char *source_position;
@@ -170,7 +171,7 @@ static void name_object(Obj *v) {
     }
     upper[i] = toupper((unsigned char)upper[i]);
   }
-  char *reserved[] = {"START", "FAIL", "LIMIT", "MESSAGE", "MFRAME",
+  char *reserved[] = {"START", "BOOT", "FAIL", "LIMIT", "MESSAGE", "MFRAME",
                       "TMPA", "TMPV", "TMPR"};
   for (int i = 0; i < sizeof(reserved) / sizeof(*reserved); i++)
     if (!strcmp(upper, reserved[i])) {
@@ -233,25 +234,32 @@ static void zero_object(Node *node) {
     emit("        STZ %s", object_operand(v, node->tok, i));
 }
 
-static bool has_user_call(Node *node) {
+static bool has_call(Node *node, Obj *target) {
   if (!node)
     return false;
   if (node->kind == ND_FUNCALL) {
-    if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function)
+    if (!target && (node->lhs->kind != ND_VAR || !node->lhs->var->is_function))
       return true;
-    Obj *fn = node->lhs->var;
-    if (fn->is_definition ||
-        (strcmp(fn->name, "in") && strcmp(fn->name, "out") &&
-         strcmp(fn->name, "chr") && strcmp(fn->name, "num")))
-      return true;
+    if (node->lhs->kind == ND_VAR && node->lhs->var->is_function) {
+      Obj *fn = node->lhs->var;
+      if (target ? fn == target :
+          fn->is_definition ||
+          (strcmp(fn->name, "in") && strcmp(fn->name, "out") &&
+           strcmp(fn->name, "chr") && strcmp(fn->name, "num")))
+        return true;
+    }
   }
-  return has_user_call(node->next) || has_user_call(node->lhs) ||
-         has_user_call(node->rhs) || has_user_call(node->cond) ||
-         has_user_call(node->then) || has_user_call(node->els) ||
-         has_user_call(node->init) || has_user_call(node->inc) ||
-         has_user_call(node->body) || has_user_call(node->args) ||
-         has_user_call(node->cas_addr) || has_user_call(node->cas_old) ||
-         has_user_call(node->cas_new) || has_user_call(node->atomic_expr);
+  return has_call(node->next, target) || has_call(node->lhs, target) ||
+         has_call(node->rhs, target) || has_call(node->cond, target) ||
+         has_call(node->then, target) || has_call(node->els, target) ||
+         has_call(node->init, target) || has_call(node->inc, target) ||
+         has_call(node->body, target) || has_call(node->args, target) ||
+         has_call(node->cas_addr, target) || has_call(node->cas_old, target) ||
+         has_call(node->cas_new, target) || has_call(node->atomic_expr, target);
+}
+
+static bool has_user_call(Node *node) {
+  return has_call(node, NULL);
 }
 
 static void source_comment(FILE *out, Token *tok) {
@@ -811,7 +819,9 @@ static void function(Obj *fn) {
   last_source_line = NULL;
   fprintf(code, "* BEGIN FUNCTION %s\n", fn->name);
   if (static_frame) {
-    fprintf(code, "F%d     EQU *\n", fn->offset);
+    fprintf(code, "START   EQU *\n");
+    if (main_referenced)
+      fprintf(code, "F%d     EQU *\n", fn->offset);
     stmt(fn->body);
     Node *last = fn->body->body;
     while (last && last->next)
@@ -884,6 +894,10 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   if (!main_fn || main_fn->params)
     error("MIX program requires main(void)");
   bool direct_main = optimize && !has_user_call(main_fn->body);
+  if (direct_main)
+    for (Obj *fn = program; fn; fn = fn->next)
+      if (fn->is_function && fn->is_definition && has_call(fn->body, main_fn))
+        main_referenced = true;
 
   char *body = NULL;
   size_t len = 0;
@@ -954,17 +968,18 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   }
   fprintf(out, "* BEGIN PROGRAM CODE\n");
   if (needs_startup) {
-    fprintf(out, "START   ENT6 3999\n");
+    fprintf(out, "%s   ENT6 3999\n", direct_main ? "BOOT" : "START");
     if (!direct_main)
       fprintf(out, "        ENT5 0\n");
-    fprintf(out, "        JMP F%d\n", main_fn->offset);
+    if (direct_main)
+      fprintf(out, "        JMP START\n");
+    else
+      fprintf(out, "        JMP F%d\n", main_fn->offset);
     if (!direct_main)
       fprintf(out, "        HLT\n");
   }
   if (fwrite(body, 1, len, out) != len)
     error("writing MIXAL output failed");
-  if (!needs_startup)
-    fprintf(out, "START   EQU F%d\n", main_fn->offset);
-  fprintf(out, "        END START\n");
+  fprintf(out, "        END %s\n", needs_startup && direct_main ? "BOOT" : "START");
   free(body);
 }

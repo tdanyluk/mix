@@ -74,10 +74,11 @@ if ! awk '
   exit 1
 fi
 run main-recursion 0000000005
+run main-reference 0000000003
 run main-return 0000000005 0000000005
 run main-return 0000000006 0000000006
 ./mixcc -O1 test-mix/main-return.c > "$tmp/test-program.mixal"
-if ! grep -q '^START *ENT6 3999$' "$tmp/test-program.mixal"; then
+if ! grep -q '^BOOT *ENT6 3999$' "$tmp/test-program.mixal"; then
   echo "main-return: missing stack setup" >&2
   exit 1
 fi
@@ -106,7 +107,7 @@ if [ "$instructions" -gt 11 ] ||
    ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 6: int n = 12;$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 9: return 0;$' "$tmp/test-program.mixal" ||
-   grep -Eq '^START +ENT6| JMP F[0-9]+$' "$tmp/test-program.mixal" ||
+   grep -Eq '^(START +ENT6|F[0-9]+ +EQU)| JMP F[0-9]+$' "$tmp/test-program.mixal" ||
    grep -Eq ' JMP L[0-9]+$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* END FUNCTION main$' "$tmp/test-program.mixal"; then
   echo "square-constant: missing optimization or source comments" >&2
