@@ -16,19 +16,25 @@ run() {
   expected=$2
   input=${3-"A MIX TEST"}
   source=${4-"test-mix/$name.c"}
-  ./mixcc "$source" > "$tmp/test-program.mixal"
-  printf '%s\n' "$input" |
-    timeout 10 "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
-  if [ -s "$tmp/test-error" ]; then
-    cat "$tmp/test-error" >&2
-    exit 1
-  fi
-  printf '%s\n' "$expected" > "$tmp/test-expected"
-  if ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
-    echo "$name: unexpected output" >&2
-    cat "$tmp/test-output" >&2
-    exit 1
-  fi
+  for opt in default -O1; do
+    if [ "$opt" = default ]; then
+      ./mixcc "$source" > "$tmp/test-program.mixal"
+    else
+      ./mixcc "$opt" "$source" > "$tmp/test-program.mixal"
+    fi
+    printf '%s\n' "$input" |
+      timeout 10 "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
+    if [ -s "$tmp/test-error" ]; then
+      cat "$tmp/test-error" >&2
+      exit 1
+    fi
+    printf '%s\n' "$expected" > "$tmp/test-expected"
+    if ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+      echo "$name ($opt): unexpected output" >&2
+      cat "$tmp/test-output" >&2
+      exit 1
+    fi
+  done
 }
 
 reject() {
@@ -48,6 +54,7 @@ reject() {
 run example 0000000034
 run bytes 0000000001
 run functions 0000000001
+run optimize 0000000001
 run flow 0000000001
 run io 'B MIX TEST'
 run num 0000000001

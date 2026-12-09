@@ -14,6 +14,7 @@ static int return_label;
 static Obj *program;
 static HashMap labels;
 static int code_words;
+static bool optimize;
 
 static void emit(char *fmt, ...) {
   va_list ap;
@@ -79,6 +80,19 @@ static void check_type(Type *ty, Token *tok) {
     break;
   }
   error_tok(tok, "type is not supported by the MIX target");
+}
+
+static char *object_operand(Obj *v, Token *tok, int word) {
+  if (v->is_function)
+    error_tok(tok, "function pointers are not supported");
+  check_type(v->ty, tok);
+  if (!v->is_local && v->init_data)
+    error_tok(tok, "initialized data and string literals are not supported");
+  if (v->is_local)
+    return format("%d,5", v->offset + word);
+  if (v->is_definition)
+    return format("D%d+%d", v->offset, word);
+  error_tok(tok, "external variable is not defined");
 }
 
 static void push(void) {
@@ -317,6 +331,11 @@ static void expr(Node *node) {
     return;
   case ND_VAR:
   case ND_DEREF:
+    if (optimize && node->kind == ND_VAR &&
+        (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
+      emit("        LDA %s", object_operand(node->var, node->tok, 0));
+      return;
+    }
     address(node);
     load(node->ty, node->tok);
     return;
@@ -324,6 +343,13 @@ static void expr(Node *node) {
     address(node->lhs);
     return;
   case ND_ASSIGN:
+    if (optimize && node->lhs->kind == ND_VAR &&
+        (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
+      char *dest = object_operand(node->lhs->var, node->tok, 0);
+      expr(node->rhs);
+      emit("        STA %s", dest);
+      return;
+    }
     address(node->lhs);
     push();
     expr(node->rhs);
@@ -540,8 +566,9 @@ static void function(Obj *fn) {
   emit("        JSJ 0,1");
 }
 
-void mix_codegen(Obj *prog, FILE *out) {
+void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   program = prog;
+  optimize = enable_optimization;
   Obj *main_fn = NULL;
   for (Obj *v = program; v; v = v->next) {
     v->offset = label();

@@ -14,7 +14,7 @@ bool file_exists(char *path) {
   return stat(path, &st) == 0;
 }
 
-void mix_codegen(Obj *prog, FILE *out);
+void mix_codegen(Obj *prog, FILE *out, bool optimize);
 
 static void check_tokens(Token *tok) {
   for (; tok->kind != TK_EOF; tok = tok->next) {
@@ -37,10 +37,11 @@ static void check_tokens(Token *tok) {
 }
 
 int main(int argc, char **argv) {
-  if (argc != 2)
-    error("usage: mixcc source.c > program.mixal");
+  bool optimize = argc == 3 && !strcmp(argv[1], "-O1");
+  if ((!optimize && argc != 2) || (argc == 2 && argv[1][0] == '-'))
+    error("usage: mixcc [-O1] source.c > program.mixal");
 
-  base_file = argv[1];
+  base_file = argv[optimize ? 2 : 1];
   init_macros();
   char *host_macros[] = {
     "_LP64", "__ELF__", "__LP64__", "__SIZEOF_DOUBLE__", "__SIZEOF_FLOAT__",
@@ -74,7 +75,7 @@ int main(int argc, char **argv) {
   FILE *out = open_memstream(&buf, &len);
   if (!out)
     error("open_memstream: %s", strerror(errno));
-  mix_codegen(prog, out);
+  mix_codegen(prog, out, optimize);
   if (fclose(out))
     error("closing output buffer: %s", strerror(errno));
   if (fwrite(buf, 1, len, stdout) != len || fflush(stdout))
