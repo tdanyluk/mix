@@ -164,6 +164,12 @@ run square 'N=
 N**2=1073676289' 32767 examples/square.c
 run euler-1 0000233168 '' examples/euler-1.c
 run euler-2 0004613732 '' examples/euler-2.c
+./mixcc -O1 examples/euler-2.c > "$tmp/test-program.mixal"
+if ! awk '/ DIV C2$/ { getline; if ($1 == "JXNZ") found = 1 }
+  END { exit !found }' "$tmp/test-program.mixal"; then
+  echo "euler-2: missing direct remainder branch" >&2
+  exit 1
+fi
 run euler-3 0000006857 '' examples/euler-3.c
 reject unsupported 'only unsigned char is supported'
 reject bad-device 'device must be a constant'

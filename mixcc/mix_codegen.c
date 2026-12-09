@@ -656,6 +656,44 @@ static void call(Node *node, bool discard_result) {
     emit("        INC6 %d", n);
 }
 
+static bool direct_division(Node *node, bool remainder_in_x) {
+  if (node->kind != ND_DIV && node->kind != ND_MOD)
+    return false;
+  Node *rhs = integer_operand(node->rhs);
+  if (!((rhs->kind == ND_NUM && rhs->val != 0) ||
+        (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)))
+    return false;
+  check_type(node->ty, node->tok);
+  for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
+    check_type(operand->ty, operand->tok);
+  check_type(rhs->ty, rhs->tok);
+  bool literal = rhs->kind == ND_NUM;
+  char *operand = literal ? constant(rhs->val) :
+                           object_operand(rhs->var, rhs->tok, 0);
+  expr(node->lhs);
+  emit("        STA TMPA");
+  if (!literal) {
+    emit("        LDA %s", operand);
+    emit("        JAZ FAIL");
+  }
+  emit("        LDX TMPA");
+  if (!literal)
+    emit("        LDA TMPA");
+  emit("        SRA 5");
+  // The one-word dividend and nonzero divisor cannot overflow DIV.
+  // An earlier signed overflow is undefined by C, even though MIX's flag is sticky.
+  emit("        DIV %s", operand);
+  if (node->kind == ND_MOD && !remainder_in_x) {
+    if (literal && rhs->val > 0) {
+      emit("        SLAX 5");
+    } else {
+      emit("        STX TMPA");
+      emit("        LDA TMPA");
+    }
+  }
+  return true;
+}
+
 static void expr(Node *node) {
   if (node->kind == ND_COMMA) {
     expr(node->lhs);
@@ -842,37 +880,8 @@ static void expr(Node *node) {
   default:
     error_tok(node->tok, "expression is not supported by the MIX target");
   }
-  if (optimize && (node->kind == ND_DIV || node->kind == ND_MOD)) {
-    Node *rhs = integer_operand(node->rhs);
-    if ((rhs->kind == ND_NUM && rhs->val != 0) ||
-        (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
-      bool literal = rhs->kind == ND_NUM;
-      char *operand = literal ? constant(rhs->val) :
-                               object_operand(rhs->var, rhs->tok, 0);
-      expr(node->lhs);
-      emit("        STA TMPA");
-      if (!literal) {
-        emit("        LDA %s", operand);
-        emit("        JAZ FAIL");
-      }
-      emit("        LDX TMPA");
-      if (!literal)
-        emit("        LDA TMPA");
-      emit("        SRA 5");
-      // The one-word dividend and nonzero divisor cannot overflow DIV.
-      // An earlier signed overflow is undefined by C, even though MIX's flag is sticky.
-      emit("        DIV %s", operand);
-      if (node->kind == ND_MOD) {
-        if (literal && rhs->val > 0) {
-          emit("        SLAX 5");
-        } else {
-          emit("        STX TMPA");
-          emit("        LDA TMPA");
-        }
-      }
-      return;
-    }
-  }
+  if (optimize && direct_division(node, false))
+    return;
   if (optimize && (node->kind == ND_ADD || node->kind == ND_SUB ||
                    node->kind == ND_MUL || node->kind == ND_EQ ||
                    node->kind == ND_NE || node->kind == ND_LT ||
@@ -984,51 +993,82 @@ static void expr_discard(Node *node) {
   expr(node);
 }
 
-static void branch_false(Node *node, int target) {
+static void branch_condition(Node *node, int target, bool when_true) {
   add_type(node);
   check_type(node->ty, node->tok);
-  if (node->kind == ND_LOGAND) {
-    branch_false(node->lhs, target);
-    branch_false(node->rhs, target);
+  if ((node->kind == ND_LOGAND && !when_true) ||
+      (node->kind == ND_LOGOR && when_true)) {
+    branch_condition(node->lhs, target, when_true);
+    branch_condition(node->rhs, target, when_true);
+    return;
+  }
+  if (node->kind == ND_LOGAND || node->kind == ND_LOGOR) {
+    int skip = label();
+    branch_condition(node->lhs, skip, !when_true);
+    branch_condition(node->rhs, target, when_true);
+    emit("L%d     NOP", skip);
     return;
   }
   if (node->kind == ND_EQ || node->kind == ND_NE ||
       node->kind == ND_LT || node->kind == ND_LE) {
     Node *rhs = integer_operand(node->rhs);
+    Node *lhs = integer_operand(node->lhs);
+    if ((node->kind == ND_EQ || node->kind == ND_NE) &&
+        rhs->kind == ND_NUM && rhs->val == 0 && lhs->kind == ND_MOD) {
+      for (Node *operand = node->lhs; operand != lhs; operand = operand->lhs)
+        check_type(operand->ty, operand->tok);
+      for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
+        check_type(operand->ty, operand->tok);
+      check_type(rhs->ty, rhs->tok);
+      if (direct_division(lhs, true)) {
+        bool zero = (node->kind == ND_EQ) == when_true;
+        emit("        %s L%d", zero ? "JXZ" : "JXNZ", target);
+        return;
+      }
+    }
     if (rhs->kind == ND_NUM || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(rhs->ty, rhs->tok);
       expr(node->lhs);
       if (rhs->kind == ND_NUM && rhs->val == 0) {
-        char *jump = node->kind == ND_EQ ? "JANZ" : node->kind == ND_NE ? "JAZ" :
-                     node->kind == ND_LT ? "JANN" : "JAP";
+        char *jump = node->kind == ND_EQ ? (when_true ? "JAZ" : "JANZ") :
+                     node->kind == ND_NE ? (when_true ? "JANZ" : "JAZ") :
+                     node->kind == ND_LT ? (when_true ? "JAN" : "JANN") :
+                                           (when_true ? "JANP" : "JAP");
         emit("        %s L%d", jump, target);
       } else {
         char *operand = rhs->kind == ND_NUM ? constant(rhs->val) :
                         object_operand(rhs->var, rhs->tok, 0);
-        char *jump = node->kind == ND_EQ ? "JNE" : node->kind == ND_NE ? "JE" :
-                     node->kind == ND_LT ? "JGE" : "JG";
+        char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
+                     node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
+                     node->kind == ND_LT ? (when_true ? "JL" : "JGE") :
+                                           (when_true ? "JLE" : "JG");
         emit("        CMPA %s", operand);
         emit("        %s L%d", jump, target);
       }
       return;
     }
-    Node *lhs = integer_operand(node->lhs);
     if (lhs->kind == ND_NUM) {
       for (Node *operand = node->lhs; operand != lhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(lhs->ty, lhs->tok);
       expr(node->rhs);
-      char *jump = node->kind == ND_EQ ? "JNE" : node->kind == ND_NE ? "JE" :
-                   node->kind == ND_LT ? "JLE" : "JL";
+      char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
+                   node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
+                   node->kind == ND_LT ? (when_true ? "JG" : "JLE") :
+                                         (when_true ? "JGE" : "JL");
       emit("        CMPA %s", constant(lhs->val));
       emit("        %s L%d", jump, target);
       return;
     }
   }
   expr(node);
-  emit("        JAZ L%d", target);
+  emit("        %s L%d", when_true ? "JANZ" : "JAZ", target);
+}
+
+static void branch_false(Node *node, int target) {
+  branch_condition(node, target, false);
 }
 
 static void stmt(Node *node) {
