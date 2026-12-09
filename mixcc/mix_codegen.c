@@ -99,11 +99,15 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   check_type(v->ty, tok);
   if (!v->is_local && v->init_data)
     error_tok(tok, "initialized data and string literals are not supported");
-  if (v->is_local)
-    return static_frame ? format("MFRAME+%d", v->offset + word)
-                        : format("%d,5", v->offset + word);
+  if (v->is_local) {
+    if (!static_frame)
+      return format("%d,5", v->offset + word);
+    if (!v->offset && !word)
+      return "MFRAME";
+    return format("MFRAME+%d", v->offset + word);
+  }
   if (v->is_definition)
-    return format("D%d+%d", v->offset, word);
+    return word ? format("D%d+%d", v->offset, word) : format("D%d", v->offset);
   error_tok(tok, "external variable is not defined");
 }
 

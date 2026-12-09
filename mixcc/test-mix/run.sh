@@ -87,6 +87,7 @@ if [ "$instructions" -gt 24 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
    ! grep -q '^C0 *CON 0$' "$tmp/test-program.mixal" ||
+   grep -Eq '(MFRAME|D[0-9]+)\+0([^0-9]|$)' "$tmp/test-program.mixal" ||
    ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 6: int n = 12;$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 9: return 0;$' "$tmp/test-program.mixal" ||
