@@ -561,11 +561,21 @@ static void stmt(Node *node) {
     expr(node->lhs);
     return;
   case ND_RETURN:
-    if (node->lhs)
-      expr(node->lhs);
-    else
-      emit("        ENTA 0");
-    emit("        JMP L%d", return_label);
+    if (static_frame) {
+      Node *value = node->lhs;
+      while (value && value->kind == ND_CAST && value->ty->kind == TY_INT &&
+             value->lhs->ty->kind == TY_INT)
+        value = value->lhs;
+      if (node->lhs && (!value || value->kind != ND_NUM || value->val != 0))
+        expr(node->lhs);
+      emit("        HLT");
+    } else {
+      if (node->lhs)
+        expr(node->lhs);
+      else
+        emit("        ENTA 0");
+      emit("        JMP L%d", return_label);
+    }
     return;
   case ND_IF: {
     int otherwise = label(), end = label();
@@ -647,7 +657,11 @@ static void function(Obj *fn) {
   if (static_frame) {
     emit("F%d     NOP", fn->offset);
     stmt(fn->body);
-    emit("L%d     HLT", return_label);
+    Node *last = fn->body->body;
+    while (last && last->next)
+      last = last->next;
+    if (!last || last->kind != ND_RETURN)
+      emit("        HLT");
     fprintf(code, "* END FUNCTION %s\n", fn->name);
     static_frame = false;
     return;

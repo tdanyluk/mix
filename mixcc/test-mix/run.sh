@@ -72,6 +72,8 @@ if ! awk '
   exit 1
 fi
 run main-recursion 0000000005
+run main-return 0000000005 0000000005
+run main-return 0000000006 0000000006
 run flow 0000000001
 run io 'B MIX TEST'
 run num 0000000001
@@ -84,15 +86,15 @@ run square-constant 0000000144 '' examples/square-constant.c
 ./mixcc -O1 examples/square-constant.c > "$tmp/test-program.mixal"
 instructions=$(awk '/^START / { inside = 1 } /^LIMIT / { inside = 0 }
   inside && $1 !~ /^\*/ { count++ } END { print count }' "$tmp/test-program.mixal")
-if [ "$instructions" -gt 24 ] ||
+if [ "$instructions" -gt 22 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
-   ! grep -q '^C0 *CON 0$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^D[0-9]+ +ORIG \*\+14$' "$tmp/test-program.mixal" ||
    grep -Eq '(MFRAME|D[0-9]+)\+0([^0-9]|$)' "$tmp/test-program.mixal" ||
    ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 6: int n = 12;$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 9: return 0;$' "$tmp/test-program.mixal" ||
+   grep -Eq ' JMP L[0-9]+$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* END FUNCTION main$' "$tmp/test-program.mixal"; then
   echo "square-constant: missing optimization or source comments" >&2
   exit 1
