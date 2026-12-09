@@ -71,3 +71,6 @@ Generated code uses a stack in the same 4000-word memory as code and data.
 Stack exhaustion, division by zero, and unaligned word or device addresses
 print `MIX ERROR` on device 19 and halt. Device buffers must be large enough:
 the compiler cannot check their size through a pointer.
+Zero-initialized storage is reserved with `ORIG`; this relies on the bundled
+emulator initializing memory to zero and is not portable to machines that do
+not do so.

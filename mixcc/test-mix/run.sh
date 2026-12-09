@@ -56,6 +56,7 @@ run bytes 0000000001
 run functions 0000000001
 run optimize 0000000001
 run direct-builtins 0000000001
+run reserved 0000000001
 run leaf '0000000003
 0000000005'
 ./mixcc -O1 test-mix/leaf.c > "$tmp/test-program.mixal"
@@ -87,6 +88,7 @@ if [ "$instructions" -gt 24 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
    ! grep -q '^C0 *CON 0$' "$tmp/test-program.mixal" ||
+   ! grep -Eq '^D[0-9]+ +ORIG \*\+14$' "$tmp/test-program.mixal" ||
    grep -Eq '(MFRAME|D[0-9]+)\+0([^0-9]|$)' "$tmp/test-program.mixal" ||
    ! grep -q '^\* BEGIN FUNCTION main$' "$tmp/test-program.mixal" ||
    ! grep -q '^\* 6: int n = 12;$' "$tmp/test-program.mixal" ||

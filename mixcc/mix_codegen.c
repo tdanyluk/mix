@@ -751,23 +751,17 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   fprintf(out, "        ORIG 0\n");
   fprintf(out, "TMPA    CON 0\nTMPV    CON 0\nTMPR    CON 0\n");
   fprintf(out, "MESSAGE ALF MIX E\n        ALF RROR \n");
-  for (int i = 0; i < 12; i++)
-    fprintf(out, "        CON 0\n");
+  fprintf(out, "        ORIG *+12\n");
   for (Constant *c = constants; c; c = c->next)
     fprintf(out, "%s      CON %ld\n", c->name, c->value);
   for (Obj *v = program; v; v = v->next) {
     if (v->is_function || !v->is_definition || v->init_data)
       continue;
     int words = (v->ty->size + 4) / 5;
-    fprintf(out, "D%d      CON 0\n", v->offset);
-    for (int i = 1; i < words; i++)
-      fprintf(out, "        CON 0\n");
+    fprintf(out, "D%d      ORIG *+%d\n", v->offset, words);
   }
-  if (main_frame_words) {
-    fprintf(out, "MFRAME  CON 0\n");
-    for (int i = 1; i < main_frame_words; i++)
-      fprintf(out, "        CON 0\n");
-  }
+  if (main_frame_words)
+    fprintf(out, "MFRAME  ORIG *+%d\n", main_frame_words);
   if (fwrite(body, 1, len, out) != len)
     error("writing MIXAL output failed");
   fprintf(out, "        END START\n");
