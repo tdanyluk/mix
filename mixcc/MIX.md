@@ -130,6 +130,7 @@ element with a simple index use direct indexed word access.
 Discarded postfix integer updates avoid computing their old value.
 Integer array accesses with a variable index plus an in-array constant offset
 use indexed word operands; comparisons can branch directly on those operands.
+Unused compiler-generated static temporaries do not reserve storage.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and

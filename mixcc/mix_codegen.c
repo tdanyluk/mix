@@ -2774,6 +2774,10 @@ static void scan_helpers(void) {
   }
 }
 
+static bool used_static_local(Obj *var, char *body) {
+  return !optimize || var->name[0] || uses_symbol(body, object_label(var));
+}
+
 void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   program = prog;
   optimize = enable_optimization;
@@ -2808,6 +2812,12 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   }
   if (fclose(code))
     error("closing code buffer: %s", strerror(errno));
+
+  for (Obj *fn = program; fn; fn = fn->next)
+    if (fn->is_function && fn->is_definition)
+      for (Obj *v = fn->locals; v; v = v->next)
+        if (v->mix_static_local && !used_static_local(v, body))
+          static_local_words -= (v->ty->size + 4) / 5;
 
   bool needs_startup = !direct_main || main_uses_stack;
   int startup_words = needs_startup ? (direct_main ? 2 : 4) : 0;
@@ -2889,7 +2899,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   for (Obj *fn = program; fn; fn = fn->next)
     if (fn->is_function && fn->is_definition)
       for (Obj *v = fn->locals; v; v = v->next)
-        if (v->mix_static_local) {
+        if (v->mix_static_local && used_static_local(v, body)) {
           if (v->tok)
             variable_comment(out, v);
           fprintf(out, "%s      ORIG *+%d\n", object_label(v), (v->ty->size + 4) / 5);

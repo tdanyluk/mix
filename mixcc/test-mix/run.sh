@@ -129,6 +129,10 @@ if ! awk '
 fi
 run postfix 0000000001
 ./mixcc -O1 test-mix/postfix.c > "$tmp/test-program.mixal"
+if grep -Eq '^M[0-9]+ +ORIG ' "$tmp/test-program.mixal"; then
+  echo "postfix: unused temporary storage was not eliminated" >&2
+  exit 1
+fi
 if ! awk '
   /^\* [0-9]+: } \/\/ for$/ { loop = 1; next }
   loop && /^\* [0-9]+:/ { found = 1; loop = 0 }
