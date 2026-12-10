@@ -67,6 +67,18 @@ if ! awk '
   echo "static-leaf: expected static locals without a stack frame" >&2
   exit 1
 fi
+run void-return 0000000001
+./mixcc -O1 test-mix/void-return.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* BEGIN PROGRAM CODE$/ { code = 1 }
+  code && /^\* [0-9]+: void (setone|early|nonleaf)\(/ { inside = 1; count++ }
+  inside && / ENTA 0$/ { zero = 1 }
+  inside && /^\* [0-9]+: } \/\/ (setone|early|nonleaf)$/ { inside = 0 }
+  END { exit !(count == 3 && !zero) }
+' "$tmp/test-program.mixal"; then
+  echo "void-return: unnecessary zero return value" >&2
+  exit 1
+fi
 run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001

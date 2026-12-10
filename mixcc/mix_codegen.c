@@ -38,6 +38,7 @@ static bool main_uses_stack;
 static bool main_referenced;
 static bool direct_main;
 static bool frameless_parameters;
+static bool void_return;
 static char *last_source_line;
 static File *source_file;
 static char *source_position;
@@ -2182,7 +2183,7 @@ static void stmt(Node *node) {
     } else {
       if (node->lhs)
         expr(node->lhs);
-      else
+      else if (!optimize || !void_return)
         emit("        ENTA 0");
       emit("        JMP L%d", return_label);
     }
@@ -2328,6 +2329,7 @@ static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
   if (fn->ty->is_variadic)
     error_tok(fn->tok, "variadic functions are not supported");
+  void_return = fn->ty->return_ty->kind == TY_VOID;
   static_frame = direct_main && !strcmp(fn->name, "main");
   bool leaf = optimize && !static_frame && !has_user_call(fn->body);
   int local_words = 0;
@@ -2402,7 +2404,7 @@ static void function(Obj *fn) {
         i += p->ty->kind == TY_LONG ? 2 : 1;
       }
       block_contents(fn->body);
-      if (!terminates(fn->body))
+      if (!void_return && !terminates(fn->body))
         emit("        ENTA 0");
       emit("L%d     JSJ 0,2", return_label);
       block_end_comment(fn->body, fn->name);
@@ -2410,7 +2412,7 @@ static void function(Obj *fn) {
     }
     if (!words && (!nparams || frameless_parameters)) {
       block_contents(fn->body);
-      if (!optimize || !terminates(fn->body))
+      if (!optimize || (!void_return && !terminates(fn->body)))
         emit("        ENTA 0");
       emit("L%d     JSJ 0,2", return_label);
       block_end_comment(fn->body, fn->name);
@@ -2455,7 +2457,7 @@ static void function(Obj *fn) {
     i += p->ty->kind == TY_LONG ? 2 : 1;
   }
   block_contents(fn->body);
-  if (!optimize || !terminates(fn->body))
+  if (!optimize || (!void_return && !terminates(fn->body)))
     emit("        ENTA 0");
   emit("L%d     ENT6 0,5", return_label);
   if (!leaf)
