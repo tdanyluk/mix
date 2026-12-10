@@ -46,8 +46,8 @@ a longer line.
 
 The first three Project Euler solutions can be built and run with
 `./euler-1.sh`, `./euler-2.sh`, and `./euler-3.sh`. Their answers are
-printed as ten decimal digits. The third example represents its input as
-base-10000 digits because it exceeds a MIX integer.
+printed as ten decimal digits. The third uses a two-word `long long` because
+its input exceeds a MIX integer.
 
 The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
@@ -73,6 +73,13 @@ function pointers, variadic functions, and global initializers. There is no
 standard C library or linker; called functions and global objects must be
 defined in the same source file, except for the MIX builtins. References to
 globals through a separate `extern` declaration are not supported.
+
+Signed `long long` occupies two words (ten bytes) and has a 60-bit magnitude.
+Its current support is limited to scalar values, assignment, negation, widening
+from `int` or `char`, comparisons with nonnegative one-word constants, and
+division or remainder by a nonzero signed `int` or positive one-word constant.
+Other long-long operations, conversions back to `int`, and function parameters
+or returns are rejected.
 
 Generated code uses a stack in the same 4000-word memory as code and data.
 Stack exhaustion, division by zero, and unaligned word or device addresses

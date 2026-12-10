@@ -406,6 +406,12 @@ static bool convert_pp_int(Token *tok) {
 
   // Infer a type.
   Type *ty;
+#ifdef MIX_TARGET
+  if (u)
+    ty = ty_ulong;
+  else
+    ty = l || val > 1073741823LL ? ty_long : ty_int;
+#else
   if (base == 10) {
     if (l && u)
       ty = ty_ulong;
@@ -431,6 +437,7 @@ static bool convert_pp_int(Token *tok) {
     else
       ty = ty_int;
   }
+#endif
 
   tok->kind = TK_NUM;
   tok->val = val;

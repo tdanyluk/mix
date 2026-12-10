@@ -19,19 +19,26 @@ void mix_codegen(Obj *prog, FILE *out, bool optimize);
 static void check_tokens(Token *tok) {
   for (; tok->kind != TK_EOF; tok = tok->next) {
     char *unsupported[] = {
-      "short", "long", "signed", "float", "double", "_Bool", "enum",
+      "short", "signed", "float", "double", "_Bool", "enum",
       "struct", "union", "_Atomic", "_Complex", "_Thread_local",
     };
     for (int i = 0; i < sizeof(unsupported) / sizeof(*unsupported); i++)
       if (equal(tok, unsupported[i]))
         error_tok(tok, "type is not supported by the MIX target");
+    if (equal(tok, "long")) {
+      if (!equal(tok->next, "long"))
+        error_tok(tok, "only long long is supported on MIX");
+      tok = tok->next;
+      continue;
+    }
     if (equal(tok, "unsigned") && !equal(tok->next, "char"))
       error_tok(tok, "only unsigned char is supported");
     if (tok->kind == TK_STR)
       error_tok(tok, "string literals are not supported by the MIX target");
     if (tok->kind == TK_NUM &&
-        (tok->ty->kind != TY_INT || tok->ty->is_unsigned ||
-         tok->val < 0 || tok->val > 1073741823))
+        ((tok->ty->kind != TY_INT && tok->ty->kind != TY_LONG) ||
+         tok->ty->is_unsigned || tok->val < 0 ||
+         tok->val > 1152921504606846975LL))
       error_tok(tok, "numeric literal is not supported by the MIX target");
   }
 }
@@ -58,6 +65,7 @@ int main(int argc, char **argv) {
   undef_macro("__SIZEOF_POINTER__");
   undef_macro("__STDC_HOSTED__");
   define_macro("__SIZEOF_INT__", "5");
+  define_macro("__SIZEOF_LONG_LONG__", "10");
   define_macro("__SIZEOF_POINTER__", "5");
   define_macro("__CHAR_BIT__", "6");
   define_macro("__MIX__", "1");

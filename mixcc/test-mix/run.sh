@@ -190,6 +190,10 @@ if ! awk '/ DIV C2$/ { getline; if ($1 == "JXNZ") found = 1 }
   exit 1
 fi
 run euler-3 0000006857 '' examples/euler-3.c
+run wide 0000000001
+run wide-zero 'MIX ERROR'
+run wide-zero-literal 'MIX ERROR'
+reject wide-unsupported 'long long operation is not supported'
 reject unsupported 'only unsigned char is supported'
 reject bad-device 'device must be a constant'
 reject oversize 'do not fit in MIX memory'

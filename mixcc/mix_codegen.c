@@ -176,6 +176,7 @@ static void check_type(Type *ty, Token *tok) {
   case TY_CHAR:
     return;
   case TY_INT:
+  case TY_LONG:
     if (!ty->is_unsigned)
       return;
     break;
@@ -504,6 +505,8 @@ static void pop(void) {
 }
 
 static void expr(Node *node);
+static void wide_expr(Node *node);
+static void branch_condition(Node *node, int target, bool when_true);
 static void stmt(Node *node);
 
 static void byte_address_to_word(bool aligned) {
@@ -778,6 +781,110 @@ static bool direct_division(Node *node, bool remainder_in_x) {
   return true;
 }
 
+static bool wide_division(Node *node, bool remainder_in_x) {
+  if (node->kind != ND_DIV && node->kind != ND_MOD)
+    return false;
+  Node *rhs = node->rhs;
+  while (rhs->kind == ND_CAST && rhs->ty->kind == TY_LONG) {
+    check_type(rhs->ty, rhs->tok);
+    rhs = rhs->lhs;
+  }
+  rhs = integer_operand(rhs);
+  if (!((rhs->kind == ND_NUM && rhs->val >= 0 && rhs->val <= 1073741823LL) ||
+        (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT && !rhs->ty->is_unsigned)))
+    return false;
+  if (rhs->kind == ND_NUM && rhs->val == 0) {
+    wide_expr(node->lhs);
+    emit("        JMP FAIL");
+    return true;
+  }
+  char *divisor = rhs->kind == ND_NUM ? constant(rhs->val) :
+                  object_operand(rhs->var, rhs->tok, 0);
+  wide_expr(node->lhs);
+  emit("        STA TMPA");
+  emit("        STX TMPV");
+  if (rhs->kind == ND_VAR) {
+    emit("        LDA %s", divisor);
+    emit("        JAZ FAIL");
+  }
+  emit("        LDX TMPA");
+  emit("        LDA TMPA");
+  emit("        SRA 5");
+  emit("        DIV %s", divisor);
+  if (node->kind == ND_DIV)
+    emit("        STA TMPA");
+  emit("        STX TMPR");
+  emit("        LDA TMPR");
+  emit("        LDX TMPV");
+  emit("        DIV %s", divisor);
+  if (node->kind == ND_DIV) {
+    emit("        STA TMPV");
+    emit("        LDX TMPV");
+    emit("        LDA TMPA");
+  } else if (!remainder_in_x) {
+    emit("        STX TMPV");
+    emit("        LDA TMPV");
+    emit("        SRA 5");
+  }
+  return true;
+}
+
+static void wide_expr(Node *node) {
+  add_type(node);
+  check_type(node->ty, node->tok);
+  switch (node->kind) {
+  case ND_NUM: {
+    long high = node->val >> 30;
+    long low = node->val & 1073741823LL;
+    load_constant(high);
+    if (low <= 4095)
+      emit("        ENTX %ld", low);
+    else
+      emit("        LDX %s", constant(low));
+    return;
+  }
+  case ND_VAR:
+    emit("        LDA %s", object_operand(node->var, node->tok, 0));
+    emit("        LDX %s", object_operand(node->var, node->tok, 1));
+    return;
+  case ND_ASSIGN:
+    if (node->lhs->kind != ND_VAR)
+      break;
+    wide_expr(node->rhs);
+    emit("        STA %s", object_operand(node->lhs->var, node->tok, 0));
+    emit("        STX %s", object_operand(node->lhs->var, node->tok, 1));
+    return;
+  case ND_CAST:
+    if (node->lhs->ty->kind == TY_LONG) {
+      wide_expr(node->lhs);
+      return;
+    }
+    if (node->lhs->ty->kind == TY_INT || node->lhs->ty->kind == TY_CHAR) {
+      expr(node->lhs);
+      emit("        STA TMPA");
+      emit("        LDX TMPA");
+      emit("        SRA 5");
+      return;
+    }
+    break;
+  case ND_NEG:
+    wide_expr(node->lhs);
+    emit("        STA TMPA");
+    emit("        STX TMPV");
+    emit("        LDAN TMPA");
+    emit("        LDXN TMPV");
+    return;
+  case ND_DIV:
+  case ND_MOD:
+    if (wide_division(node, false))
+      return;
+    break;
+  default:
+    break;
+  }
+  error_tok(node->tok, "long long operation is not supported on MIX");
+}
+
 static void expr(Node *node) {
   if (node->kind == ND_COMMA) {
     expr(node->lhs);
@@ -797,6 +904,21 @@ static void expr(Node *node) {
   if (!node->ty)
     error_tok(node->tok, "expression is not supported by the MIX target");
   check_type(node->ty, node->tok);
+  if (node->ty->kind == TY_LONG) {
+    wide_expr(node);
+    return;
+  }
+  if ((node->kind == ND_EQ || node->kind == ND_NE ||
+       node->kind == ND_LT || node->kind == ND_LE) &&
+      node->lhs->ty->kind == TY_LONG) {
+    int yes = label(), end = label();
+    branch_condition(node, yes, true);
+    emit("        ENTA 0");
+    emit("        JMP L%d", end);
+    emit("L%d     ENTA 1", yes);
+    emit("L%d     NOP", end);
+    return;
+  }
   switch (node->kind) {
   case ND_NUM:
     if (node->val < -1073741823LL || node->val > 1073741823LL)
@@ -906,6 +1028,8 @@ static void expr(Node *node) {
     store(node->ty, node->tok);
     return;
   case ND_CAST:
+    if (node->lhs->ty->kind == TY_LONG)
+      error_tok(node->tok, "conversion from long long is not supported on MIX");
     expr(node->lhs);
     if (node->ty->kind == TY_CHAR && (!optimize || !fits_char(node->lhs)))
       narrow_char();
@@ -917,8 +1041,12 @@ static void expr(Node *node) {
     return;
   case ND_NOT: {
     int yes = label(), end = label();
-    expr(node->lhs);
-    emit("        JAZ L%d", yes);
+    if (node->lhs->ty->kind == TY_LONG)
+      branch_condition(node->lhs, yes, false);
+    else {
+      expr(node->lhs);
+      emit("        JAZ L%d", yes);
+    }
     emit("        ENTA 0");
     emit("        JMP L%d", end);
     emit("L%d     ENTA 1", yes);
@@ -929,10 +1057,18 @@ static void expr(Node *node) {
   case ND_LOGOR: {
     int decisive = label(), end = label();
     char *jump = node->kind == ND_LOGAND ? "JAZ" : "JANZ";
-    expr(node->lhs);
-    emit("        %s L%d", jump, decisive);
-    expr(node->rhs);
-    emit("        %s L%d", jump, decisive);
+    if (node->lhs->ty->kind == TY_LONG)
+      branch_condition(node->lhs, decisive, node->kind == ND_LOGOR);
+    else {
+      expr(node->lhs);
+      emit("        %s L%d", jump, decisive);
+    }
+    if (node->rhs->ty->kind == TY_LONG)
+      branch_condition(node->rhs, decisive, node->kind == ND_LOGOR);
+    else {
+      expr(node->rhs);
+      emit("        %s L%d", jump, decisive);
+    }
     emit("        ENTA %d", node->kind == ND_LOGAND);
     emit("        JMP L%d", end);
     emit("L%d     ENTA %d", decisive, node->kind == ND_LOGOR);
@@ -941,8 +1077,12 @@ static void expr(Node *node) {
   }
   case ND_COND: {
     int otherwise = label(), end = label();
-    expr(node->cond);
-    emit("        JAZ L%d", otherwise);
+    if (node->cond->ty->kind == TY_LONG)
+      branch_condition(node->cond, otherwise, false);
+    else {
+      expr(node->cond);
+      emit("        JAZ L%d", otherwise);
+    }
     expr(node->then);
     emit("        JMP L%d", end);
     emit("L%d     NOP", otherwise);
@@ -1050,6 +1190,17 @@ static void expr_discard(Node *node) {
         expr_discard(node->rhs);
         return;
       }
+      if (node->lhs->var->ty->kind == TY_LONG &&
+          node->rhs->kind == ND_ASSIGN && node->rhs->lhs->kind == ND_VAR &&
+          node->rhs->lhs->var == node->lhs->var) {
+        Node *value = node->rhs->rhs;
+        while (value->kind == ND_CAST && value->ty->kind == TY_LONG)
+          value = value->lhs;
+        if (value->kind == ND_NUM) {
+          expr_discard(node->rhs);
+          return;
+        }
+      }
     }
     if (node->lhs->kind == ND_MEMZERO &&
         node->lhs->var->ty->kind == TY_INT &&
@@ -1088,6 +1239,19 @@ static void expr_discard(Node *node) {
 static void branch_condition(Node *node, int target, bool when_true) {
   add_type(node);
   check_type(node->ty, node->tok);
+  if (node->ty->kind == TY_LONG) {
+    wide_expr(node);
+    if (when_true) {
+      emit("        JANZ L%d", target);
+      emit("        JXNZ L%d", target);
+    } else {
+      int skip = label();
+      emit("        JANZ L%d", skip);
+      emit("        JXZ L%d", target);
+      emit("L%d     NOP", skip);
+    }
+    return;
+  }
   if ((node->kind == ND_LOGAND && !when_true) ||
       (node->kind == ND_LOGOR && when_true)) {
     branch_condition(node->lhs, target, when_true);
@@ -1103,6 +1267,64 @@ static void branch_condition(Node *node, int target, bool when_true) {
   }
   if (node->kind == ND_EQ || node->kind == ND_NE ||
       node->kind == ND_LT || node->kind == ND_LE) {
+    if (node->lhs->ty->kind == TY_LONG) {
+      Node *rhs = node->rhs;
+      while (rhs->kind == ND_CAST) {
+        check_type(rhs->ty, rhs->tok);
+        rhs = rhs->lhs;
+      }
+      Node *value = node->lhs;
+      bool reversed = false;
+      if (rhs->kind != ND_NUM) {
+        Node *other = node->lhs;
+        while (other->kind == ND_CAST) {
+          check_type(other->ty, other->tok);
+          other = other->lhs;
+        }
+        if (other->kind == ND_NUM) {
+          rhs = other;
+          value = node->rhs;
+          reversed = true;
+        }
+      }
+      if (rhs->kind != ND_NUM || rhs->val < 0 || rhs->val > 1073741823LL)
+        error_tok(node->tok, "long long comparison requires a one-word constant");
+      Node *lhs = value;
+      while (lhs->kind == ND_CAST && lhs->lhs->ty->kind == TY_LONG)
+        lhs = lhs->lhs;
+      if ((node->kind == ND_EQ || node->kind == ND_NE) && rhs->val == 0 &&
+          lhs->kind == ND_MOD && wide_division(lhs, true)) {
+        bool zero = (node->kind == ND_EQ) == when_true;
+        emit("        %s L%d", zero ? "JXZ" : "JXNZ", target);
+        return;
+      }
+      wide_expr(value);
+      char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
+                   node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
+                   node->kind == ND_LT ? (reversed ? (when_true ? "JG" : "JLE") :
+                                                     (when_true ? "JL" : "JGE")) :
+                                         (reversed ? (when_true ? "JGE" : "JL") :
+                                                     (when_true ? "JLE" : "JG"));
+      bool unequal = (node->kind == ND_NE) == when_true;
+      if (node->kind == ND_EQ || node->kind == ND_NE) {
+        int skip = label();
+        emit("        CMPA %s", constant(0));
+        emit("        JNE L%d", unequal ? target : skip);
+        emit("        CMPX %s", constant(rhs->val));
+        emit("        %s L%d", jump, target);
+        if (!unequal)
+          emit("L%d     NOP", skip);
+      } else {
+        int skip = label();
+        emit("        CMPA %s", constant(0));
+        emit("        JL L%d", when_true != reversed ? target : skip);
+        emit("        JG L%d", when_true != reversed ? skip : target);
+        emit("        CMPX %s", constant(rhs->val));
+        emit("        %s L%d", jump, target);
+        emit("L%d     NOP", skip);
+      }
+      return;
+    }
     Node *rhs = integer_operand(node->rhs);
     Node *lhs = integer_operand(node->lhs);
     if ((node->kind == ND_EQ || node->kind == ND_NE) &&
@@ -1349,7 +1571,8 @@ static void stmt(Node *node) {
     return;
   case ND_IF: {
     int otherwise = label(), end = label();
-    if (optimize)
+    add_type(node->cond);
+    if (optimize || node->cond->ty->kind == TY_LONG)
       branch_false(node->cond, otherwise);
     else {
       expr(node->cond);
@@ -1376,7 +1599,8 @@ static void stmt(Node *node) {
       stmt(node->init);
     emit("L%d     NOP", begin);
     if (node->cond) {
-      if (optimize)
+      add_type(node->cond);
+      if (optimize || node->cond->ty->kind == TY_LONG)
         branch_false(node->cond, end);
       else {
         expr(node->cond);
@@ -1397,8 +1621,13 @@ static void stmt(Node *node) {
     emit("L%d     NOP", begin);
     stmt(node->then);
     emit("L%d     NOP", cont);
-    expr(node->cond);
-    emit("        JANZ L%d", begin);
+    add_type(node->cond);
+    if (node->cond->ty->kind == TY_LONG)
+      branch_condition(node->cond, begin, true);
+    else {
+      expr(node->cond);
+      emit("        JANZ L%d", begin);
+    }
     emit("L%d     NOP", end);
     return;
   }
@@ -1416,6 +1645,8 @@ static void stmt(Node *node) {
 
 static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
+  if (fn->ty->return_ty->kind == TY_LONG)
+    error_tok(fn->tok, "long long function returns are not supported on MIX");
   if (fn->ty->is_variadic)
     error_tok(fn->tok, "variadic functions are not supported");
   static_frame = optimize && !strcmp(fn->name, "main") && !has_user_call(fn->body);
@@ -1431,7 +1662,10 @@ static void function(Obj *fn) {
       name_object(v);
   }
   for (Obj *p = fn->params; p; p = p->next)
-    nparams++;
+    if (p->ty->kind == TY_LONG)
+      error_tok(fn->tok, "long long parameters are not supported on MIX");
+    else
+      nparams++;
   if (words > 3990 || nparams > 3990)
     error_tok(fn->tok, "function frame is too large for MIX");
   bool leaf = optimize && !static_frame && !has_user_call(fn->body);
