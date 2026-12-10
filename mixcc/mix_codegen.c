@@ -1452,7 +1452,7 @@ static void wide_expr(Node *node) {
   error_tok(node->tok, "long long operation is not supported on MIX");
 }
 
-static bool constant_compound_parts(Node *node, Node **target, long *change) {
+static bool compound_parts(Node *node, Node **target, NodeKind *operation, Node **rhs) {
   if (node->kind != ND_COMMA)
     return false;
   add_type(node);
@@ -1467,16 +1467,26 @@ static bool constant_compound_parts(Node *node, Node **target, long *change) {
   Node *value = integer_operand(assign->rhs);
   if (dest->kind != ND_DEREF || dest->ty->kind != TY_INT ||
       dest->lhs->kind != ND_VAR || dest->lhs->var != save->lhs->var ||
-      (value->kind != ND_ADD && value->kind != ND_SUB))
+      (value->kind != ND_ADD && value->kind != ND_SUB && value->kind != ND_MUL))
     return false;
   Node *old = integer_operand(value->lhs);
-  Node *step = integer_operand(value->rhs);
   if (old->kind != ND_DEREF || old->lhs->kind != ND_VAR ||
-      old->lhs->var != save->lhs->var || step->kind != ND_NUM ||
-      step->val < -4095 || step->val > 4095)
+      old->lhs->var != save->lhs->var)
     return false;
   *target = address->lhs;
-  *change = value->kind == ND_ADD ? step->val : -step->val;
+  *operation = value->kind;
+  *rhs = integer_operand(value->rhs);
+  return true;
+}
+
+static bool constant_compound_parts(Node *node, Node **target, long *change) {
+  NodeKind operation;
+  Node *step;
+  if (!compound_parts(node, target, &operation, &step) ||
+      (operation != ND_ADD && operation != ND_SUB) ||
+      step->kind != ND_NUM || step->val < -4095 || step->val > 4095)
+    return false;
+  *change = operation == ND_ADD ? step->val : -step->val;
   return true;
 }
 
@@ -1503,8 +1513,47 @@ static bool constant_compound_update(Node *node) {
   return true;
 }
 
+static bool simple_scalar_rhs(Node *node) {
+  node = integer_operand(node);
+  if (node->kind == ND_CAST && node->ty->kind == TY_INT &&
+      node->lhs->ty->kind == TY_CHAR) {
+    char *operand;
+    int field;
+    return direct_char(node->lhs, &operand, &field);
+  }
+  if (node->kind == ND_NUM || (node->kind == ND_VAR && node->ty->kind == TY_INT))
+    return !node->ty->is_unsigned;
+  if (node->kind == ND_ADD || node->kind == ND_SUB || node->kind == ND_MUL)
+    return simple_scalar_rhs(node->lhs) && simple_scalar_rhs(node->rhs);
+  return false;
+}
+
+static bool scalar_compound_update(Node *node) {
+  Node *target, *rhs;
+  NodeKind operation;
+  if (!compound_parts(node, &target, &operation, &rhs) ||
+      target->kind != ND_VAR || target->ty->kind != TY_INT ||
+      target->ty->is_unsigned || !simple_scalar_rhs(rhs) ||
+      uses_object(rhs, target->var))
+    return false;
+  char *operand = object_operand(target->var, node->tok, 0);
+  expr(rhs);
+  if (operation == ND_SUB) {
+    emit("        STA TMPV");
+    emit("        LDA %s", operand);
+    emit("        SUB TMPV");
+  } else if (operation == ND_ADD) {
+    emit("        ADD %s", operand);
+  } else {
+    emit("        MUL %s", operand);
+    emit("        SLAX 5");
+  }
+  emit("        STA %s", operand);
+  return true;
+}
+
 static void expr(Node *node) {
-  if (optimize && constant_compound_update(node))
+  if (optimize && (constant_compound_update(node) || scalar_compound_update(node)))
     return;
   if (node->kind == ND_COMMA) {
     expr(node->lhs);
@@ -1836,7 +1885,7 @@ static void expr(Node *node) {
 }
 
 static void expr_discard(Node *node) {
-  if (constant_compound_update(node))
+  if (constant_compound_update(node) || scalar_compound_update(node))
     return;
   add_type(node);
   Node *value = integer_operand(node);

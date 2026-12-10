@@ -113,6 +113,19 @@ run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001
 run dynamic-char 0000000001
+run compound-scalar 0000000001
+./mixcc -O1 test-mix/compound-scalar.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* [0-9]+: value \*= 10;/ { inside = 1; next }
+  /^\* [0-9]+: value -= 5;/ { found = 1; inside = 0 }
+  inside && / DIV / { division = 1 }
+  inside && / MUL / { multiply = 1 }
+  inside && / ADD VALUE$/ { addition = 1 }
+  END { exit !(found && multiply && addition && !division) }
+' "$tmp/test-program.mixal"; then
+  echo "compound-scalar: expected direct scalar updates" >&2
+  exit 1
+fi
 run word-array 0000000001
 run indexed-offset 0000000001
 run small-loop 0000000001

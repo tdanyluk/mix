@@ -127,6 +127,8 @@ Void functions do not generate a zero return value when returning or falling
 through.
 Compound addition and subtraction by a small constant on an integer array
 element with a simple index use direct indexed word access.
+Scalar compound addition, subtraction, and multiplication with side-effect-free,
+independent operands use direct scalar access.
 Discarded postfix integer updates avoid computing their old value.
 Integer array accesses with a variable index plus an in-array constant offset
 use indexed word operands; comparisons can branch directly on those operands.
