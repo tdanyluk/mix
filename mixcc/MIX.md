@@ -69,6 +69,8 @@ The first three Project Euler solutions can be built and run with
 printed as ten decimal digits. The third uses a two-word `long long` because
 its input exceeds a MIX integer.
 `./euler-3b.sh` runs the original version using base-10000 digits instead.
+The [Project Euler 7 example](examples/euler-7.c) finds the 10001st prime;
+run it with `./euler-7.sh`.
 The [Euler 1 helper version](examples/euler-1-helper.c) uses a `print_int`
 function built from `chr` and `out`; run it with `./euler-1-helper.sh`. Like
 `chr`, this helper prints the magnitude, without a minus sign.

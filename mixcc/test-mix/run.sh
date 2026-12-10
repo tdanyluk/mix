@@ -16,6 +16,7 @@ run() {
   expected=$2
   input=${3-"A MIX TEST"}
   source=${4-"test-mix/$name.c"}
+  run_timeout=${5-10}
   for opt in default -O1; do
     if [ "$opt" = default ]; then
       ./mixcc "$source" > "$tmp/test-program.mixal"
@@ -23,7 +24,7 @@ run() {
       ./mixcc "$opt" "$source" > "$tmp/test-program.mixal"
     fi
     printf '%s\n' "$input" |
-      timeout 10 "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
+      timeout "$run_timeout" "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
     if [ -s "$tmp/test-error" ]; then
       cat "$tmp/test-error" >&2
       exit 1
@@ -347,6 +348,7 @@ if ! awk '/ CMPA C4000000$/ { getline; getline; if ($1 != "LDA") found = 1 }
 fi
 run euler-3 0000006857 '' examples/euler-3.c
 run euler-3b 0000006857 '' examples/euler-3b.c
+run euler-7 0000104743 '' examples/euler-7.c 60
 ./mixcc -O1 examples/euler-3b.c > "$tmp/test-program.mixal"
 if ! grep -q ' ADD NUMBER,1$' "$tmp/test-program.mixal"; then
   echo "euler-3b: missing direct indexed arithmetic operand" >&2
