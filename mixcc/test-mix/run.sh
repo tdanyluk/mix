@@ -172,6 +172,23 @@ for opt in default -O1; do
   fi
 done
 run io 'B MIX TEST'
+run stdio-print '0000000012
+-0000000012
+A=-0000000012 B=0000000014:
+0000000000-0000000001
+HELLO
+-0000000003'
+run stdio-print-limit 'ABCD-0000000001-0000000002-0000000003-0000000004-0000000005-0000000006'
+run stdio-print-simple '-0000000012'
+./mixcc -O1 test-mix/stdio-print-simple.c > "$tmp/test-program.mixal"
+if [ "$(grep -c ' OUT ' "$tmp/test-program.mixal")" -ne 1 ] ||
+   [ "$(grep -c ' CHAR$' "$tmp/test-program.mixal")" -ne 1 ]; then
+  echo "stdio-print-simple: expected one OUT and one CHAR" >&2
+  exit 1
+fi
+reject stdio-print-format 'printf supports only %d conversions'
+reject stdio-print-overflow 'printf output may exceed 70 characters'
+reject stdio-string 'string literals are only supported'
 run num 0000000001
 run num-overflow 'MIX ERROR'
 run num-unaligned 'MIX ERROR'

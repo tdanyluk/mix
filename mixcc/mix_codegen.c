@@ -14,9 +14,18 @@ struct ObjectLabel {
   char *name;
 };
 
+typedef struct FormatData FormatData;
+struct FormatData {
+  FormatData *next;
+  int id;
+  int words;
+  long values[14];
+};
+
 static FILE *code;
 static Constant *constants;
 static ObjectLabel *object_labels;
+static FormatData *format_data;
 static int next_id;
 static int return_label;
 static Obj *program;
@@ -37,6 +46,9 @@ static bool need_tmpa;
 static bool need_tmpv;
 static bool need_tmpr;
 static bool need_tmpw;
+static bool need_format_buffer;
+static bool need_print_word;
+static bool need_print_number;
 static char *last_store;
 static StringArray pending_labels;
 
@@ -223,13 +235,15 @@ static void name_object(Obj *v) {
     upper[i] = toupper((unsigned char)upper[i]);
   }
   char *reserved[] = {"START", "BOOT", "FAIL", "LIMIT", "MESSAGE", "MFRAME",
-                      "TMPA", "TMPV", "TMPR", "TMPW"};
+                      "TMPA", "TMPV", "TMPR", "TMPW", "PBUF", "PPUT",
+                      "PBYTE", "PCHAR", "PPRET", "PWORD", "PWRET", "PWVAL",
+                      "PNUM", "PNRET", "PNVAL", "PNHIGH", "PNLOW"};
   for (int i = 0; i < sizeof(reserved) / sizeof(*reserved); i++)
     if (!strcmp(upper, reserved[i])) {
       free(upper);
       return;
     }
-  if ((strchr("BCDFKLM", upper[0]) && digits_only(upper + 1)) ||
+  if ((strchr("BCDFKLMS", upper[0]) && digits_only(upper + 1)) ||
       (upper[0] == 'C' && upper[1] == 'M' && digits_only(upper + 2))) {
     free(upper);
     return;
@@ -450,7 +464,8 @@ static bool has_call(Node *node, Obj *target) {
       if (target ? fn == target :
           fn->is_definition ||
           (strcmp(fn->name, "in") && strcmp(fn->name, "out") &&
-           strcmp(fn->name, "chr") && strcmp(fn->name, "num")))
+           strcmp(fn->name, "chr") && strcmp(fn->name, "num") &&
+           strcmp(fn->name, "printf") && strcmp(fn->name, "scanf")))
         return true;
     }
   }
@@ -689,11 +704,184 @@ static long device_value(Node *node) {
   return node->val;
 }
 
+static int format_character(int c, Token *tok) {
+  char *chars = " ABCDEFGHI~JKLMNOPQR[#STUVWXYZ0123456789.,()+-*/=$<>@;:'";
+  if ('a' <= c && c <= 'z')
+    c = toupper(c);
+  char *p = c > 0 && c < 128 ? strchr(chars, c) : NULL;
+  if (!p)
+    error_tok(tok, "format character is not in the MIX character set");
+  return p - chars;
+}
+
+static Node *format_literal(Node *arg, Token *tok) {
+  if (!arg)
+    error_tok(tok, "printf/scanf require a constant format string");
+  while (arg->kind == ND_CAST)
+    arg = arg->lhs;
+  if (arg->kind != ND_VAR || arg->tok->kind != TK_STR ||
+      arg->var->ty->kind != TY_ARRAY ||
+      arg->var->ty->base->kind != TY_CHAR || !arg->var->init_data)
+    error_tok(tok, "printf/scanf require a constant format string");
+  int len = arg->var->ty->array_len - 1;
+  if (len > 70)
+    error_tok(arg->tok, "format string exceeds 70 characters");
+  if (memchr(arg->var->init_data, 0, len))
+    error_tok(arg->tok, "embedded NUL in format string is not supported");
+  return arg;
+}
+
+static void format_buffer_clear(void) {
+  int loop = label();
+  need_format_buffer = true;
+  emit("        ENT1 PBUF");
+  emit("        ENT4 14");
+  emit("L%d     STZ 0,1", loop);
+  emit("        INC1 1");
+  emit("        DEC4 1");
+  emit("        J4NZ L%d", loop);
+}
+
+static void format_out(char *buffer) {
+  int before = label(), after = label();
+  emit("L%d     JBUS L%d(19)", before, before);
+  emit("        OUT %s(19)", buffer);
+  emit("L%d     JBUS L%d(19)", after, after);
+}
+
+static void print_word(long word, int len) {
+  if (!len)
+    return;
+  need_print_word = true;
+  load_constant(word);
+  emit("        ENT4 %d", len);
+  emit("        JMP PWORD");
+}
+
+static void print_call(Node *node, bool discard_result) {
+  Node *literal = format_literal(node->args, node->tok);
+  char *fmt = literal->var->init_data;
+  int len = literal->var->ty->array_len - 1;
+  bool newline = len && fmt[len - 1] == '\n';
+  int end = len - newline;
+  int max_output = 0, count = 0;
+  Node *arg = node->args->next;
+  for (int i = 0; i < end; i++) {
+    if (fmt[i] == '%') {
+      if (++i == end || fmt[i] != 'd')
+        error_tok(literal->tok, "printf supports only %%d conversions");
+      if (!arg)
+        error_tok(node->tok, "not enough printf arguments");
+      add_type(arg);
+      if (arg->ty->kind != TY_INT && arg->ty->kind != TY_CHAR)
+        error_tok(arg->tok, "printf %%d requires a one-word integer");
+      max_output += arg->ty->kind == TY_CHAR ? 10 : 11;
+      count++;
+      arg = arg->next;
+    } else {
+      format_character((unsigned char)fmt[i], literal->tok);
+      max_output++;
+    }
+  }
+  if (arg)
+    error_tok(node->tok, "too many printf arguments");
+  if (max_output > 70)
+    error_tok(literal->tok, "printf output may exceed 70 characters");
+
+  if (!count) {
+    FormatData *data = calloc(1, sizeof(*data));
+    if (!data)
+      error("allocating printf data failed: %s", strerror(errno));
+    data->id = label();
+    data->words = (end + 4) / 5;
+    for (int i = 0; i < end; i++)
+      data->values[i / 5] |= (long)format_character((unsigned char)fmt[i], literal->tok)
+                             << (24 - 6 * (i % 5));
+    data->next = format_data;
+    format_data = data;
+    format_out(format("S%d", data->id));
+    if (!discard_result)
+      load_constant(len);
+    return;
+  }
+
+  if (count == 1 && end == 2 && !memcmp(fmt, "%d", 2)) {
+    int negative = label(), done = label();
+    expr(node->args->next);
+    emit("        STA TMPW");
+    format_buffer_clear();
+    emit("        LDA TMPW");
+    emit("        CHAR");
+    emit("        JAN L%d", negative);
+    emit("        STA PBUF");
+    emit("        STX PBUF+1");
+    emit("        JMP L%d", done);
+    emit("L%d     STX PBUF+2(1:1)", negative);
+    emit("        SRAX 1");
+    emit("        STA PBUF");
+    emit("        STX PBUF+1");
+    emit("        ENTA %d", format_character('-', literal->tok));
+    emit("        STA PBUF(1:1)");
+    emit("L%d     NOP", done);
+    format_out("PBUF");
+    if (!discard_result) {
+      int neg_return = label(), ret_done = label();
+      emit("        LDA TMPW");
+      emit("        JAN L%d", neg_return);
+      emit("        ENTA %d", 10 + newline);
+      emit("        JMP L%d", ret_done);
+      emit("L%d     ENTA %d", neg_return, 11 + newline);
+      emit("L%d     NOP", ret_done);
+    }
+    return;
+  }
+
+  for (arg = node->args->next; arg; arg = arg->next) {
+    expr(arg);
+    push();
+  }
+  format_buffer_clear();
+  emit("        ENT3 0");
+  int arg_index = 0, size = 0;
+  long word = 0;
+  for (int i = 0; i < end; i++) {
+    if (fmt[i] == '%') {
+      print_word(word, size);
+      word = size = 0;
+      emit("        LDA %d,6", count - arg_index++);
+      need_print_number = true;
+      emit("        JMP PNUM");
+      i++;
+    } else {
+      word |= (long)format_character((unsigned char)fmt[i], literal->tok) << (24 - 6 * size);
+      if (++size == 5) {
+        print_word(word, size);
+        word = size = 0;
+      }
+    }
+  }
+  print_word(word, size);
+  format_out("PBUF");
+  if (count)
+    emit("        INC6 %d", count);
+  if (!discard_result)
+    emit("        ENTA %d,3", newline);
+}
+
 static void call(Node *node, bool discard_result) {
   if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function)
     error_tok(node->tok, "indirect calls are not supported on MIX");
   Obj *fn = node->lhs->var;
   Node *a = node->args;
+  if (!strcmp(fn->name, "printf")) {
+    Type *p = fn->ty->params;
+    if (fn->is_definition || !fn->ty->is_variadic ||
+        fn->ty->return_ty->kind != TY_INT || !p || p->kind != TY_PTR ||
+        p->base->kind != TY_CHAR || p->next)
+      error_tok(node->tok, "printf must be declared as int (const char *, ...)");
+    print_call(node, discard_result);
+    return;
+  }
   if (!strcmp(fn->name, "in") || !strcmp(fn->name, "out")) {
     Type *p = fn->ty->params;
     if (fn->is_definition || fn->ty->is_variadic ||
@@ -2036,6 +2224,72 @@ static void function(Obj *fn) {
   block_end_comment(fn->body, fn->name);
 }
 
+static void format_helpers(void) {
+  if (!need_print_word && !need_print_number)
+    return;
+
+  emit("PPUT    STJ PPRET");
+  emit("        STA PCHAR");
+  emit("        ENTA 0,3");
+  emit("        STA TMPA");
+  emit("        LDX TMPA");
+  emit("        ENTA 0");
+  emit("        DIV %s", constant(5));
+  emit("        STA TMPA");
+  emit("        LD1 TMPA");
+  emit("        STX TMPR");
+  emit("        LDA TMPR");
+  emit("        INCA 1");
+  emit("        MUL %s", constant(9));
+  emit("        STX TMPR");
+  emit("        LDA TMPR");
+  emit("        STA PBYTE(4:4)");
+  emit("        LDA PCHAR");
+  emit("PBYTE   STA PBUF,1(1:1)");
+  emit("        INC3 1");
+  emit("        LD1 PPRET(0:2)");
+  emit("        JSJ 0,1");
+
+  if (need_print_word) {
+    int loop = label();
+    emit("PWORD   STJ PWRET");
+    emit("        STA PWVAL");
+    emit("L%d     LDA PWVAL(1:1)", loop);
+    emit("        JMP PPUT");
+    emit("        LDA PWVAL");
+    emit("        SLA 1");
+    emit("        STA PWVAL");
+    emit("        DEC4 1");
+    emit("        J4NZ L%d", loop);
+    emit("        LD1 PWRET(0:2)");
+    emit("        JSJ 0,1");
+  }
+  if (need_print_number) {
+    int positive = label(), loop = label();
+    emit("PNUM    STJ PNRET");
+    emit("        STA PNVAL");
+    emit("        JANN L%d", positive);
+    emit("        ENTA %d", format_character('-', NULL));
+    emit("        JMP PPUT");
+    emit("L%d     LDA PNVAL", positive);
+    emit("        CHAR");
+    emit("        STA PNHIGH");
+    emit("        STX PNLOW");
+    emit("        ENT4 10");
+    emit("L%d     LDA PNHIGH(1:1)", loop);
+    emit("        JMP PPUT");
+    emit("        LDA PNHIGH");
+    emit("        LDX PNLOW");
+    emit("        SLAX 1");
+    emit("        STA PNHIGH");
+    emit("        STX PNLOW");
+    emit("        DEC4 1");
+    emit("        J4NZ L%d", loop);
+    emit("        LD1 PNRET(0:2)");
+    emit("        JSJ 0,1");
+  }
+}
+
 void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   program = prog;
   optimize = enable_optimization;
@@ -2063,6 +2317,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   for (Obj *fn = program; fn; fn = fn->next)
     if (fn->is_function && fn->is_definition)
       function(fn);
+  format_helpers();
   if (!optimize || need_fail) {
     emit("FAIL    OUT MESSAGE(19)");
     emit("        HLT");
@@ -2077,9 +2332,14 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   int image_words = code_words + startup_words + main_frame_words +
                     (!optimize || need_tmpa) + (!optimize || need_tmpv) +
                     (!optimize || need_tmpr) + need_tmpw +
+                    14 * need_format_buffer +
+                    2 * (need_print_word || need_print_number) +
+                    2 * need_print_word + 4 * need_print_number +
                     14 * (!optimize || need_fail);
   for (Constant *c = constants; c; c = c->next)
     image_words++;
+  for (FormatData *data = format_data; data; data = data->next)
+    image_words += 14;
   for (Obj *v = program; v; v = v->next) {
     if (v->is_function || !v->is_definition || v->init_data)
       continue;
@@ -2101,12 +2361,31 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     fprintf(out, "TMPR    CON 0\n");
   if (need_tmpw)
     fprintf(out, "TMPW    CON 0\n");
+  if (need_format_buffer)
+    fprintf(out, "PBUF    ORIG *+14\n");
+  if (need_print_word || need_print_number)
+    fprintf(out, "PCHAR   CON 0\nPPRET   CON 0\n");
+  if (need_print_word)
+    fprintf(out, "PWRET   CON 0\nPWVAL   CON 0\n");
+  if (need_print_number)
+    fprintf(out, "PNRET   CON 0\nPNVAL   CON 0\nPNHIGH  CON 0\nPNLOW   CON 0\n");
   if (!optimize || need_fail) {
     fprintf(out, "MESSAGE ALF MIX E\n        ALF RROR \n");
     fprintf(out, "        ORIG *+12\n");
   }
   for (Constant *c = constants; c; c = c->next)
     fprintf(out, "%s      CON %ld\n", c->name, c->value);
+  for (FormatData *data = format_data; data; data = data->next) {
+    if (!data->words)
+      fprintf(out, "S%d      ORIG *+14\n", data->id);
+    else {
+      fprintf(out, "S%d      CON %ld\n", data->id, data->values[0]);
+      for (int i = 1; i < data->words; i++)
+        fprintf(out, "        CON %ld\n", data->values[i]);
+      if (data->words < 14)
+        fprintf(out, "        ORIG *+%d\n", 14 - data->words);
+    }
+  }
   last_source_line = NULL;
   for (Obj *v = program; v; v = v->next) {
     if (v->is_function || !v->is_definition || v->init_data)

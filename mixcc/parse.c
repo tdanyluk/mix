@@ -105,6 +105,9 @@ static char *cont_label;
 static Node *current_switch;
 
 static Obj *builtin_alloca;
+#ifdef MIX_TARGET
+static bool mix_format_literal;
+#endif
 
 static bool is_typename(Token *tok);
 static Type *declspec(Token **rest, Token *tok, VarAttr *attr);
@@ -1251,6 +1254,10 @@ static void union_initializer(Token **rest, Token *tok, Initializer *init) {
 //             | struct-initializer | union-initializer
 //             | assign
 static void initializer2(Token **rest, Token *tok, Initializer *init) {
+#ifdef MIX_TARGET
+  if (tok->kind == TK_STR)
+    error_tok(tok, "string literals are only supported as printf/scanf formats on MIX");
+#endif
   if (init->ty->kind == TY_ARRAY && tok->kind == TK_STR) {
     string_initializer(rest, tok, init);
     return;
@@ -2978,7 +2985,16 @@ static Node *funcall(Token **rest, Token *tok, Node *fn) {
     if (cur != &head)
       tok = skip(tok, ",");
 
+#ifdef MIX_TARGET
+    bool saved_format_literal = mix_format_literal;
+    mix_format_literal = cur == &head && fn->kind == ND_VAR &&
+      fn->var->is_function &&
+      (!strcmp(fn->var->name, "printf") || !strcmp(fn->var->name, "scanf"));
+#endif
     Node *arg = assign(&tok, tok);
+#ifdef MIX_TARGET
+    mix_format_literal = saved_format_literal;
+#endif
     add_type(arg);
 
     if (!param_ty && !ty->is_variadic)
@@ -3194,6 +3210,10 @@ static Node *primary(Token **rest, Token *tok) {
   }
 
   if (tok->kind == TK_STR) {
+#ifdef MIX_TARGET
+    if (!mix_format_literal)
+      error_tok(tok, "string literals are only supported as printf/scanf formats on MIX");
+#endif
     Obj *var = new_string_literal(tok->str, tok->ty);
     *rest = tok->next;
     return new_var_node(var, tok);

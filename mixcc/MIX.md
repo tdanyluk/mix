@@ -28,6 +28,15 @@ operation, storing the ten decimal digits of the magnitude in two words.
 `num` converts two words back to an integer, using the first word's sign
 and each byte modulo 10; overflow prints `MIX ERROR` and halts.
 
+`#include <stdio.h>` provides a compiler-lowered `printf` subset. Its format
+must be a literal of at most 70 characters containing MIX characters and `%d`;
+each integer is printed as ten zero-padded digits, with a leading minus when
+negative. Lowercase literal text is converted to uppercase. A final `\n` is
+allowed; other newlines and unsupported characters or conversions are rejected.
+Each call emits one terminal `OUT`, which always ends a line in the bundled
+emulator. A format whose worst-case expansion exceeds 70 characters is rejected
+at compile time. The return value is the formatted character count.
+
 For an optimized example with `12` hardcoded, run
 [square-constant.sh](square-constant.sh), which compiles and runs
 [square-constant.c](examples/square-constant.c) with `-O1`.
@@ -71,7 +80,7 @@ comparisons, `if`, `while`, `for`, `do`, `break`, `continue`, `goto`, and
 short-circuit logical expressions. `main` must take no arguments. The
 unsupported constructs include floating point, `short`,
 `long`, unsigned integers other than `unsigned char`, structs, unions,
-enums, string literals, variable-length arrays, bitwise operators,
+enums, string literals outside formatted I/O, variable-length arrays, bitwise operators,
 function pointers, variadic functions, and global initializers. There is no
 standard C library or linker; called functions and global objects must be
 defined in the same source file, except for the MIX builtins. References to

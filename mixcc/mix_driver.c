@@ -33,8 +33,6 @@ static void check_tokens(Token *tok) {
     }
     if (equal(tok, "unsigned") && !equal(tok->next, "char"))
       error_tok(tok, "only unsigned char is supported");
-    if (tok->kind == TK_STR)
-      error_tok(tok, "string literals are not supported by the MIX target");
     if (tok->kind == TK_NUM &&
         ((tok->ty->kind != TY_INT && tok->ty->kind != TY_LONG) ||
          tok->ty->is_unsigned || tok->val < 0 ||

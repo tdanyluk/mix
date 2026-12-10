@@ -1,0 +1,17 @@
+#include <stdio.h>
+
+int twice(int x) {
+  return x + x;
+}
+
+int main(void) {
+  int n = -12;
+  printf("%d\n", 12);
+  printf("%d\n", n);
+  printf("a=%d b=%d:", n, twice(7));
+  printf("%d%d\n", 0, -1);
+  printf("Hello");
+  if (printf("%d\n", -3) != 12)
+    printf("BAD RETURN");
+  return 0;
+}
