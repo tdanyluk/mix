@@ -11,6 +11,8 @@ int touch(void) {
 int main(void) {
   int n = -3;
   int ok = 0;
+  if (n % 2 == 0)
+    ok = 0;
   if (n < 0 && 5 >= n && n != 0)
     ok = 1;
   if (n == 0 && touch())
