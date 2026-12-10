@@ -37,6 +37,14 @@ Each call emits one terminal `OUT`, which always ends a line in the bundled
 emulator. A format whose worst-case expansion exceeds 70 characters is rejected
 at compile time. The return value is the formatted character count.
 
+`scanf` is also lowered at compile time. Its literal format supports `%d`,
+whitespace, and MIX literal characters, with an `int *` for each conversion.
+One terminal `IN` reads a line of at most 70 characters; unused input is
+discarded. Integers may have a leading `+` or `-`. The return value is the
+number of assignments completed, and an out-of-range integer prints
+`MIX ERROR` and halts. Input EOF follows the bundled emulator's error behavior
+rather than standard `scanf` EOF handling.
+
 For an optimized example with `12` hardcoded, run
 [square-constant.sh](square-constant.sh), which compiles and runs
 [square-constant.c](examples/square-constant.c) with `-O1`.

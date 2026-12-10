@@ -189,6 +189,21 @@ fi
 reject stdio-print-format 'printf supports only %d conversions'
 reject stdio-print-overflow 'printf output may exceed 70 characters'
 reject stdio-string 'string literals are only supported'
+run stdio-scan '0000000002 0000000012 -0000000034' '12 -34'
+run stdio-scan '0000000002 0000000000 1073741823' '  +0 1073741823'
+run stdio-scan '0000000002 -1073741823 0000000007' '-1073741823 +7'
+run stdio-scan '0000000001 0000000012 0000000088' '12 X'
+run stdio-scan '0000000000 0000000099 0000000088' '  - 23'
+run stdio-scan 'MIX ERROR' 1073741824
+run stdio-scan-literals '0000000002 0000000012 -0000000034' '12,-34'
+run stdio-scan-literals '0000000001 0000000012 0000000008' '12 34'
+./mixcc -O1 test-mix/stdio-scan.c > "$tmp/test-program.mixal"
+if [ "$(grep -c ' IN ' "$tmp/test-program.mixal")" -ne 1 ]; then
+  echo "stdio-scan: expected one IN" >&2
+  exit 1
+fi
+reject stdio-scan-format 'scanf supports only %d conversions'
+reject stdio-scan-type 'scanf %d requires a pointer to int'
 run num 0000000001
 run num-overflow 'MIX ERROR'
 run num-unaligned 'MIX ERROR'

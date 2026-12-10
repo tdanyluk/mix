@@ -49,6 +49,9 @@ static bool need_tmpw;
 static bool need_format_buffer;
 static bool need_print_word;
 static bool need_print_number;
+static bool need_scan_get;
+static bool need_scan_number;
+static bool need_scan_count;
 static char *last_store;
 static StringArray pending_labels;
 
@@ -237,7 +240,9 @@ static void name_object(Obj *v) {
   char *reserved[] = {"START", "BOOT", "FAIL", "LIMIT", "MESSAGE", "MFRAME",
                       "TMPA", "TMPV", "TMPR", "TMPW", "PBUF", "PPUT",
                       "PBYTE", "PCHAR", "PPRET", "PWORD", "PWRET", "PWVAL",
-                      "PNUM", "PNRET", "PNVAL", "PNHIGH", "PNLOW"};
+                      "PNUM", "PNRET", "PNVAL", "PNHIGH", "PNLOW", "SGET",
+                      "SBYTE", "SGRET", "SNUM", "SNRET", "SVAL", "SDIG",
+                      "SSIGN", "SCOUNT"};
   for (int i = 0; i < sizeof(reserved) / sizeof(*reserved); i++)
     if (!strcmp(upper, reserved[i])) {
       free(upper);
@@ -868,6 +873,99 @@ static void print_call(Node *node, bool discard_result) {
     emit("        ENTA %d,3", newline);
 }
 
+static void scan_call(Node *node, bool discard_result) {
+  Node *literal = format_literal(node->args, node->tok);
+  char *fmt = literal->var->init_data;
+  int len = literal->var->ty->array_len - 1;
+  char *direct[35] = {};
+  int stack_index[35] = {};
+  int count = 0, stacked = 0;
+  Node *arg = node->args->next;
+  for (int i = 0; i < len; i++) {
+    if (fmt[i] == '%') {
+      if (++i == len || fmt[i] != 'd')
+        error_tok(literal->tok, "scanf supports only %%d conversions");
+      if (!arg)
+        error_tok(node->tok, "not enough scanf arguments");
+      add_type(arg);
+      if (arg->ty->kind != TY_PTR || arg->ty->base->kind != TY_INT ||
+          arg->ty->base->is_unsigned)
+        error_tok(arg->tok, "scanf %%d requires a pointer to int");
+      direct[count] = optimize ? direct_address(arg, 0) : NULL;
+      if (!direct[count])
+        stack_index[count] = ++stacked;
+      count++;
+      arg = arg->next;
+    } else if (!isspace((unsigned char)fmt[i])) {
+      format_character((unsigned char)fmt[i], literal->tok);
+    }
+  }
+  if (arg)
+    error_tok(node->tok, "too many scanf arguments");
+
+  int index = 0;
+  for (arg = node->args->next; arg; arg = arg->next, index++) {
+    if (!direct[index]) {
+      expr(arg);
+      push();
+    }
+  }
+  need_format_buffer = need_scan_count = true;
+  int before = label(), after = label(), done = label();
+  emit("L%d     JBUS L%d(19)", before, before);
+  emit("        IN PBUF(19)");
+  emit("L%d     JBUS L%d(19)", after, after);
+  emit("        STZ SCOUNT");
+  emit("        ENT3 0");
+  index = 0;
+  for (int i = 0; i < len; i++) {
+    if (fmt[i] == '%') {
+      need_scan_number = need_scan_get = true;
+      emit("        JMP SNUM");
+      emit("        J4Z L%d", done);
+      if (direct[index]) {
+        emit("        STA %s", direct[index]);
+      } else {
+        emit("        STA SVAL");
+        emit("        LDA %d,6", stacked - stack_index[index] + 1);
+        byte_address_to_word(true);
+        emit("        LDA SVAL");
+        emit("        STA 0,1");
+      }
+      emit("        LDA SCOUNT");
+      emit("        INCA 1");
+      emit("        STA SCOUNT");
+      index++;
+      i++;
+    } else if (isspace((unsigned char)fmt[i])) {
+      int loop = label(), stop = label();
+      while (i + 1 < len && isspace((unsigned char)fmt[i + 1]))
+        i++;
+      need_scan_get = true;
+      emit("L%d     CMP3 %s", loop, constant(70));
+      emit("        JGE L%d", stop);
+      emit("        JMP SGET");
+      emit("        JANZ L%d", stop);
+      emit("        INC3 1");
+      emit("        JMP L%d", loop);
+      emit("L%d     NOP", stop);
+    } else {
+      need_scan_get = true;
+      emit("        CMP3 %s", constant(70));
+      emit("        JGE L%d", done);
+      emit("        JMP SGET");
+      emit("        CMPA %s", constant(format_character((unsigned char)fmt[i], literal->tok)));
+      emit("        JNE L%d", done);
+      emit("        INC3 1");
+    }
+  }
+  emit("L%d     NOP", done);
+  if (stacked)
+    emit("        INC6 %d", stacked);
+  if (!discard_result)
+    emit("        LDA SCOUNT");
+}
+
 static void call(Node *node, bool discard_result) {
   if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function)
     error_tok(node->tok, "indirect calls are not supported on MIX");
@@ -880,6 +978,15 @@ static void call(Node *node, bool discard_result) {
         p->base->kind != TY_CHAR || p->next)
       error_tok(node->tok, "printf must be declared as int (const char *, ...)");
     print_call(node, discard_result);
+    return;
+  }
+  if (!strcmp(fn->name, "scanf")) {
+    Type *p = fn->ty->params;
+    if (fn->is_definition || !fn->ty->is_variadic ||
+        fn->ty->return_ty->kind != TY_INT || !p || p->kind != TY_PTR ||
+        p->base->kind != TY_CHAR || p->next)
+      error_tok(node->tok, "scanf must be declared as int (const char *, ...)");
+    scan_call(node, discard_result);
     return;
   }
   if (!strcmp(fn->name, "in") || !strcmp(fn->name, "out")) {
@@ -2290,6 +2397,89 @@ static void format_helpers(void) {
   }
 }
 
+static void scan_helpers(void) {
+  if (!need_scan_get)
+    return;
+  emit("SGET    STJ SGRET");
+  emit("        ENTA 0,3");
+  emit("        STA TMPA");
+  emit("        LDX TMPA");
+  emit("        ENTA 0");
+  emit("        DIV %s", constant(5));
+  emit("        STA TMPA");
+  emit("        LD1 TMPA");
+  emit("        STX TMPR");
+  emit("        LDA TMPR");
+  emit("        INCA 1");
+  emit("        MUL %s", constant(9));
+  emit("        STX TMPR");
+  emit("        LDA TMPR");
+  emit("        STA SBYTE(4:4)");
+  emit("SBYTE   LDA PBUF,1(1:1)");
+  emit("        LD1 SGRET(0:2)");
+  emit("        JSJ 0,1");
+
+  if (need_scan_number) {
+    int skip = label(), space = label(), minus = label(), first = label();
+    int loop = label(), finish = label(), positive = label(), done = label();
+    int failure = label();
+    emit("SNUM    STJ SNRET");
+    emit("        STZ SSIGN");
+    emit("        STZ SVAL");
+    emit("L%d     CMP3 %s", skip, constant(70));
+    emit("        JGE L%d", failure);
+    emit("        JMP SGET");
+    emit("        JAZ L%d", space);
+    emit("        CMPA %s", constant(format_character('-', NULL)));
+    emit("        JE L%d", minus);
+    emit("        CMPA %s", constant(format_character('+', NULL)));
+    emit("        JNE L%d", first);
+    emit("        INC3 1");
+    emit("        JMP L%d", first);
+    emit("L%d     INC3 1", space);
+    emit("        JMP L%d", skip);
+    emit("L%d     ENTA 1", minus);
+    emit("        STA SSIGN");
+    emit("        INC3 1");
+    emit("L%d     CMP3 %s", first, constant(70));
+    emit("        JGE L%d", failure);
+    emit("        JMP SGET");
+    emit("        CMPA %s", constant(format_character('0', NULL)));
+    emit("        JL L%d", failure);
+    emit("        CMPA %s", constant(format_character('9', NULL)));
+    emit("        JG L%d", failure);
+    emit("L%d     SUB %s", loop, constant(format_character('0', NULL)));
+    emit("        STA SDIG");
+    emit("        LDA SVAL");
+    emit("        MUL %s", constant(10));
+    emit("        JANZ FAIL");
+    emit("        STX SVAL");
+    emit("        LDA SVAL");
+    emit("        ADD SDIG");
+    emit("        JOV FAIL");
+    emit("        STA SVAL");
+    emit("        INC3 1");
+    emit("        CMP3 %s", constant(70));
+    emit("        JGE L%d", finish);
+    emit("        JMP SGET");
+    emit("        CMPA %s", constant(format_character('0', NULL)));
+    emit("        JL L%d", finish);
+    emit("        CMPA %s", constant(format_character('9', NULL)));
+    emit("        JLE L%d", loop);
+    emit("L%d     LDA SSIGN", finish);
+    emit("        JAZ L%d", positive);
+    emit("        LDAN SVAL");
+    emit("        JMP L%d", done);
+    emit("L%d     LDA SVAL", positive);
+    emit("L%d     ENT4 1", done);
+    emit("        LD1 SNRET(0:2)");
+    emit("        JSJ 0,1");
+    emit("L%d     ENT4 0", failure);
+    emit("        LD1 SNRET(0:2)");
+    emit("        JSJ 0,1");
+  }
+}
+
 void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   program = prog;
   optimize = enable_optimization;
@@ -2318,6 +2508,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     if (fn->is_function && fn->is_definition)
       function(fn);
   format_helpers();
+  scan_helpers();
   if (!optimize || need_fail) {
     emit("FAIL    OUT MESSAGE(19)");
     emit("        HLT");
@@ -2335,6 +2526,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
                     14 * need_format_buffer +
                     2 * (need_print_word || need_print_number) +
                     2 * need_print_word + 4 * need_print_number +
+                    need_scan_get + 4 * need_scan_number + need_scan_count +
                     14 * (!optimize || need_fail);
   for (Constant *c = constants; c; c = c->next)
     image_words++;
@@ -2369,6 +2561,12 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     fprintf(out, "PWRET   CON 0\nPWVAL   CON 0\n");
   if (need_print_number)
     fprintf(out, "PNRET   CON 0\nPNVAL   CON 0\nPNHIGH  CON 0\nPNLOW   CON 0\n");
+  if (need_scan_get)
+    fprintf(out, "SGRET   CON 0\n");
+  if (need_scan_number)
+    fprintf(out, "SNRET   CON 0\nSVAL    CON 0\nSDIG    CON 0\nSSIGN   CON 0\n");
+  if (need_scan_count)
+    fprintf(out, "SCOUNT  CON 0\n");
   if (!optimize || need_fail) {
     fprintf(out, "MESSAGE ALF MIX E\n        ALF RROR \n");
     fprintf(out, "        ORIG *+12\n");
