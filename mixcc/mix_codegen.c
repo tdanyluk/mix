@@ -33,7 +33,7 @@ static HashMap labels;
 static int code_words;
 static bool optimize;
 static bool static_frame;
-static int main_frame_words;
+static int static_local_words;
 static bool main_uses_stack;
 static bool main_referenced;
 static bool direct_main;
@@ -285,7 +285,7 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   if (!v->is_local && v->init_data)
     error_tok(tok, "initialized data and string literals are not supported");
   if (v->is_local) {
-    if (!static_frame)
+    if (!v->mix_static_local)
       return format("%d,%d", v->offset + word, frameless_parameters ? 6 : 5);
     return word ? format("%s+%d", object_label(v), word) : object_label(v);
   }
@@ -603,7 +603,7 @@ static char *indexed_char_address(Obj *array, Node *index, Token *tok) {
   emit("        DIV %s", constant(5));
   emit("        STA TMPA");
   emit("        LD1 TMPA");
-  if (array->is_local && !static_frame) {
+  if (array->is_local && !array->mix_static_local) {
     emit("        INC1 %s", base);
     return "0,1";
   }
@@ -613,7 +613,7 @@ static char *indexed_char_address(Obj *array, Node *index, Token *tok) {
 static char *indexed_int_address(Obj *array, Node *index, Token *tok) {
   emit("        LD1 %s", object_operand(index->var, index->tok, 0));
   char *base = object_operand(array, tok, 0);
-  if (array->is_local && !static_frame) {
+  if (array->is_local && !array->mix_static_local) {
     emit("        INC1 %s", base);
     return "0,1";
   }
@@ -2267,7 +2267,8 @@ static void stmt(Node *node) {
 }
 
 static bool direct_integer_parameter(Obj *fn, Obj *var) {
-  if (!optimize || var->ty->kind != TY_INT || var->ty->is_unsigned)
+  if (!optimize || var->mix_static_local ||
+      var->ty->kind != TY_INT || var->ty->is_unsigned)
     return false;
   for (Obj *p = fn->params; p; p = p->next)
     if (p == var)
@@ -2328,33 +2329,42 @@ static void function(Obj *fn) {
   if (fn->ty->is_variadic)
     error_tok(fn->tok, "variadic functions are not supported");
   static_frame = direct_main && !strcmp(fn->name, "main");
+  bool leaf = optimize && !static_frame && !has_user_call(fn->body);
+  int local_words = 0;
+  for (Obj *v = fn->locals; v; v = v->next)
+    if (v != fn->alloca_bottom)
+      local_words += (v->ty->size + 4) / 5;
+  bool static_leaf = leaf && local_words > 0 && local_words <= 4;
   int words = 0, nparams = 0;
   for (Obj *v = fn->locals; v; v = v->next) {
     if (v == fn->alloca_bottom)
       continue;
     check_type(v->ty, v->tok ? v->tok : fn->tok);
+    v->mix_static_local = static_frame || static_leaf;
+    if (v->mix_static_local) {
+      v->offset = label();
+      static_local_words += (v->ty->size + 4) / 5;
+      name_object(v);
+      continue;
+    }
     if (direct_integer_parameter(fn, v))
       continue;
     int size = (v->ty->size + 4) / 5;
-    v->offset = static_frame ? words : -words - size;
+    v->offset = -words - size;
     words += size;
-    if (static_frame)
-      name_object(v);
   }
   for (Obj *p = fn->params; p; p = p->next)
     nparams += p->ty->kind == TY_LONG ? 2 : 1;
-  if (words > 3990 || nparams > 3990)
+  if ((static_frame && local_words > 3990) || words > 3990 || nparams > 3990)
     error_tok(fn->tok, "function frame is too large for MIX");
-  bool leaf = optimize && !static_frame && !has_user_call(fn->body);
   int param_word = 0;
   for (Obj *p = fn->params; p; p = p->next) {
     if (direct_integer_parameter(fn, p))
       p->offset = nparams + !leaf - param_word;
     param_word += p->ty->kind == TY_LONG ? 2 : 1;
   }
-  if (static_frame)
-    main_frame_words = words;
-  frameless_parameters = leaf && !words && nparams && stack_free_leaf_body(fn->body);
+  frameless_parameters = leaf && !static_leaf && !words && nparams &&
+                         stack_free_leaf_body(fn->body);
   return_label = label();
   last_source_line = NULL;
   source_comment_through(fn->tok, fn->body->block_open);
@@ -2375,6 +2385,29 @@ static void function(Obj *fn) {
   if (leaf) {
     emit("%s     STJ TMPA", object_label(fn));
     emit("        LD2 TMPA(0:2)");
+    if (static_leaf) {
+      int i = 0;
+      for (Obj *p = fn->params; p; p = p->next) {
+        emit("        LDA %d,6", nparams - i);
+        if (p->ty->kind == TY_CHAR) {
+          emit("        STZ %s", object_operand(p, p->tok, 0));
+          emit("        STA %s(1:1)", object_operand(p, p->tok, 0));
+        } else {
+          emit("        STA %s", object_operand(p, p->tok, 0));
+          if (p->ty->kind == TY_LONG) {
+            emit("        LDA %d,6", nparams - i - 1);
+            emit("        STA %s", object_operand(p, p->tok, 1));
+          }
+        }
+        i += p->ty->kind == TY_LONG ? 2 : 1;
+      }
+      block_contents(fn->body);
+      if (!terminates(fn->body))
+        emit("        ENTA 0");
+      emit("L%d     JSJ 0,2", return_label);
+      block_end_comment(fn->body, fn->name);
+      return;
+    }
     if (!words && (!nparams || frameless_parameters)) {
       block_contents(fn->body);
       if (!optimize || !terminates(fn->body))
@@ -2622,7 +2655,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
 
   bool needs_startup = !direct_main || main_uses_stack;
   int startup_words = needs_startup ? (direct_main ? 2 : 4) : 0;
-  int image_words = code_words + startup_words + main_frame_words +
+  int image_words = code_words + startup_words + static_local_words +
                     (!optimize || need_tmpa) + (!optimize || need_tmpv) +
                     (!optimize || need_tmpr) + need_tmpw +
                     14 * need_format_buffer +
@@ -2695,15 +2728,14 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
       source_comment(out, v->tok);
     fprintf(out, "%s      ORIG *+%d\n", object_label(v), words);
   }
-  if (main_frame_words) {
-    for (Obj *v = main_fn->locals; v; v = v->next) {
-      if (v == main_fn->alloca_bottom)
-        continue;
-      if (v->tok)
-        source_comment(out, v->tok);
-      fprintf(out, "%s      ORIG *+%d\n", object_label(v), (v->ty->size + 4) / 5);
-    }
-  }
+  for (Obj *fn = program; fn; fn = fn->next)
+    if (fn->is_function && fn->is_definition)
+      for (Obj *v = fn->locals; v; v = v->next)
+        if (v->mix_static_local) {
+          if (v->tok)
+            source_comment(out, v->tok);
+          fprintf(out, "%s      ORIG *+%d\n", object_label(v), (v->ty->size + 4) / 5);
+        }
   fprintf(out, "* BEGIN PROGRAM CODE\n");
   if (needs_startup) {
     fprintf(out, "%s   ENT6 3999\n", direct_main ? "BOOT" : "START");

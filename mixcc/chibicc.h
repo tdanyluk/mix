@@ -131,6 +131,9 @@ struct Obj {
   Token *tok;    // representative token
   bool is_local; // local or global/function
   int align;     // alignment
+#ifdef MIX_TARGET
+  bool mix_static_local;
+#endif
 
   // Local variable
   int offset;

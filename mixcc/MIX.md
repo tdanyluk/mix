@@ -20,7 +20,7 @@ lines as comments. Block endings use the line number of the closing brace.
 `#include <mix.h>`
 provides the MIX builtins. Constant labels reflect their value when it fits in
 a ten-character MIXAL symbol; larger values use generated labels. Functions,
-global arrays, and statically allocated main locals use their C names where
+global arrays, and statically allocated locals use their C names where
 possible, with generated names for unsupported or conflicting symbols. The device argument to
 `in` and `out` must be a compile-time constant between 16 and 19; buffer sizes
 and alignment are specified in [mix.h](mix-include/mix.h). `chr` performs MIX's `CHAR`
@@ -86,9 +86,10 @@ MIX character set (`'A'` is 1 and `'0'` is 30), not ASCII. Arithmetic overflow,
 invalid pointers, and out-of-bounds accesses are not checked.
 
 With `-O1`, leaf functions save their return address in index register 2.
-Leaf functions without local storage do not need a stack frame; other leaf
-functions still allocate locals on the stack. Recursive and other non-leaf
-functions retain the ordinary calling convention. A non-reentrant `main` can
+Leaf functions with at most four words of parameters and local storage use
+private static slots and do not need a stack frame. Larger leaf functions use
+stack frames when necessary. Recursive and other non-leaf functions retain
+the ordinary calling convention. A non-reentrant `main` can
 use static local storage even when it calls other functions; stack setup is
 retained for those calls. One-word integer parameters can use their incoming
 stack slots directly instead of being copied into a second slot.

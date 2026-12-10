@@ -55,6 +55,18 @@ run example 0000000034
 run bytes 0000000001
 run functions 0000000001
 run parameter-slots 0000000001
+run static-leaf 0000000001
+./mixcc -O1 test-mix/static-leaf.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* BEGIN PROGRAM CODE$/ { code = 1 }
+  code && /^\* [0-9]+: int local_array\(int value\) \{$/ { inside = 1; next }
+  inside && /^\* [0-9]+: } \/\/ local_array$/ { inside = 0; found = 1 }
+  inside && / (ST5|ENT5) / { frame = 1 }
+  END { exit !(found && !frame) }
+' "$tmp/test-program.mixal"; then
+  echo "static-leaf: expected static locals without a stack frame" >&2
+  exit 1
+fi
 run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001
@@ -280,7 +292,8 @@ if ! grep -Eq '^BOOT +ENT6 3999$' "$tmp/test-program.mixal" ||
   exit 1
 fi
 if ! awk '
-  /^\* [0-9]+: void print_int\(int value\) \{$/ { inside = 1; next }
+  /^\* BEGIN PROGRAM CODE$/ { code = 1 }
+  code && /^\* [0-9]+: void print_int\(int value\) \{$/ { inside = 1; next }
   /^\* [0-9]+: } \/\/ print_int$/ { inside = 0 }
   inside && / LDA 1,6$/ { direct = 1 }
   inside && / (CMP[16]|ENT5|ST5|DEC6|INC6) / { frame = 1 }
