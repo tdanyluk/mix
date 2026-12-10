@@ -2,12 +2,29 @@
 
 int result[14];
 
-int main(void) {
+int main(void)
+{
   int n = 0;
-  if (n == 0) {
+  if (n == 0 &&
+      n < 1)
+  {
     n = 1;
   } else {
     n = 2;
+  }
+  if (n == 1) {
+    n = 2;
+  } else if (n == 2) {
+    n = 3;
+  } else
+  {
+    n = 4;
+  }
+  {
+    n = n - 1;
+  }
+  if (n == 1) {
+  } else {
   }
   while (n < 3) {
     n = n + 1;

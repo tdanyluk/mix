@@ -492,6 +492,27 @@ static void source_comment(FILE *out, Token *tok) {
   fprintf(out, "* %d: %.*s\n", source_line_number, (int)(end - start), start);
 }
 
+static void source_comment_through(Token *first, Token *last) {
+  Token *end = first;
+  while (end && end != last)
+    end = end->next;
+  if (!end) {
+    source_comment(code, first);
+    source_comment(code, last);
+    return;
+  }
+  for (Token *tok = first; tok; tok = tok->next) {
+    source_comment(code, tok);
+    if (tok == last)
+      break;
+  }
+}
+
+static void block_end_comment(Node *body, char *kind) {
+  if (body && body->kind == ND_BLOCK && body->block_open)
+    fprintf(code, "* } // %s\n", kind);
+}
+
 static void push(void) {
   if (static_frame)
     main_uses_stack = true;
@@ -1629,11 +1650,12 @@ static bool copy_word_loop(Node *node) {
     return false;
 
   stmt(node->init);
+  if (node->then->block_open)
+    source_comment(code, node->then->block_open);
   source_comment(code, body->tok);
   emit("        ENT1 %s", object_operand(dest, body->tok, 0));
   emit("        MOVE %s(%ld)", object_operand(src, body->tok, 0), limit->val);
-  if (node->then->kind == ND_BLOCK && !equal(node->then->tok, ";"))
-    fprintf(code, "* } // for\n");
+  block_end_comment(node->then, "for");
   load_constant(limit->val);
   emit("        STA %s", object_operand(index, body->tok, 0));
   return true;
@@ -1703,10 +1725,7 @@ static bool terminates(Node *node) {
          terminates(node->then) && terminates(node->els);
 }
 
-static void block_end_comment(Node *body, char *kind) {
-  if (body && body->kind == ND_BLOCK && !equal(body->tok, ";"))
-    fprintf(code, "* } // %s\n", kind);
-}
+static void scoped_stmt(Node *node, char *kind);
 
 static bool wide_divmod_if(Node *node) {
   add_type(node->cond);
@@ -1745,6 +1764,8 @@ static bool wide_divmod_if(Node *node) {
   if (!wide_division(mod, true, true))
     unreachable();
   emit("        JXNZ L%d", otherwise);
+  if (node->then->block_open)
+    source_comment(code, node->then->block_open);
   source_comment(code, first->tok);
   emit("        STA TMPV");
   emit("        LDX TMPV");
@@ -1759,25 +1780,47 @@ static bool wide_divmod_if(Node *node) {
     emit("        JMP L%d", end);
   emit("L%d     NOP", otherwise);
   if (node->els) {
-    stmt(node->els);
-    block_end_comment(node->els, "else");
+    source_comment(code, node->else_tok);
+    scoped_stmt(node->els, "else");
     emit("L%d     NOP", end);
   }
   return true;
 }
 
+static void block_contents(Node *node) {
+  for (Node *n = node->body; n; n = n->next) {
+    if (optimize && divmod_pair(n, n->next))
+      n = n->next;
+    else
+      stmt(n);
+  }
+}
+
+static void scoped_stmt(Node *node, char *kind) {
+  if (node->kind == ND_BLOCK && node->block_open) {
+    source_comment(code, node->block_open);
+    block_contents(node);
+    block_end_comment(node, kind);
+  } else {
+    stmt(node);
+  }
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
-      node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
+      node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO ||
+      node->kind == ND_GOTO || node->kind == ND_LABEL) {
     source_comment(code, node->tok);
+    if ((node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO) &&
+        node->then->kind == ND_BLOCK && node->then->block_open)
+      source_comment_through(node->tok, node->then->block_open);
+  }
   switch (node->kind) {
   case ND_BLOCK:
-    for (Node *n = node->body; n; n = n->next) {
-      if (optimize && divmod_pair(n, n->next))
-        n = n->next;
-      else
-        stmt(n);
-    }
+    if (node->block_open)
+      scoped_stmt(node, "block");
+    else
+      block_contents(node);
     return;
   case ND_EXPR_STMT:
     if (optimize)
@@ -1813,14 +1856,13 @@ static void stmt(Node *node) {
       expr(node->cond);
       emit("        JAZ L%d", otherwise);
     }
-    stmt(node->then);
-    block_end_comment(node->then, "if");
+    scoped_stmt(node->then, "if");
     if (!optimize || (node->els && !terminates(node->then)))
       emit("        JMP L%d", end);
     emit("L%d     NOP", otherwise);
     if (node->els) {
-      stmt(node->els);
-      block_end_comment(node->els, "else");
+      source_comment(code, node->else_tok);
+      scoped_stmt(node->els, "else");
       emit("L%d     NOP", end);
     } else if (!optimize) {
       emit("L%d     NOP", end);
@@ -1844,8 +1886,7 @@ static void stmt(Node *node) {
         emit("        JAZ L%d", end);
       }
     }
-    stmt(node->then);
-    block_end_comment(node->then, equal(node->tok, "while") ? "while" : "for");
+    scoped_stmt(node->then, equal(node->tok, "while") ? "while" : "for");
     emit("L%d     NOP", cont);
     if (node->inc)
       expr(node->inc);
@@ -1857,8 +1898,9 @@ static void stmt(Node *node) {
     int begin = label(), end = named_label(node->brk_label);
     int cont = named_label(node->cont_label);
     emit("L%d     NOP", begin);
-    stmt(node->then);
-    block_end_comment(node->then, "do");
+    scoped_stmt(node->then, "do");
+    if (node->then->kind == ND_BLOCK && node->then->block_close)
+      source_comment(code, node->then->block_close);
     emit("L%d     NOP", cont);
     add_type(node->cond);
     if (node->cond->ty->kind == TY_LONG)
@@ -1907,12 +1949,12 @@ static void function(Obj *fn) {
     main_frame_words = words;
   return_label = label();
   last_source_line = NULL;
-  source_comment(code, fn->tok);
+  source_comment_through(fn->tok, fn->body->block_open);
   if (static_frame) {
     fprintf(code, "START   EQU *\n");
     if (main_referenced)
       fprintf(code, "%s     EQU *\n", object_label(fn));
-    stmt(fn->body);
+    block_contents(fn->body);
     Node *last = fn->body->body;
     while (last && last->next)
       last = last->next;
@@ -1926,7 +1968,7 @@ static void function(Obj *fn) {
     emit("%s     STJ TMPA", object_label(fn));
     emit("        LD2 TMPA(0:2)");
     if (!words) {
-      stmt(fn->body);
+      block_contents(fn->body);
       if (!optimize || !terminates(fn->body))
         emit("        ENTA 0");
       emit("L%d     JSJ 0,2", return_label);
@@ -1964,7 +2006,7 @@ static void function(Obj *fn) {
     }
     i += p->ty->kind == TY_LONG ? 2 : 1;
   }
-  stmt(fn->body);
+  block_contents(fn->body);
   if (!optimize || !terminates(fn->body))
     emit("        ENTA 0");
   emit("L%d     ENT6 0,5", return_label);

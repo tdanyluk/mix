@@ -15,8 +15,9 @@ int local_arrays(void) {
   int i = 1;
   a[i] = a[0] + a[2];
   int ok = a[i] == 10;
-  for (i = 0; i < 3; i = i + 1)
+  for (i = 0; i < 3; i = i + 1) {
     a[i] = b[i];
+  }
   return ok && i == 3 && a[0] == -4 && a[2] == 9;
 }
 

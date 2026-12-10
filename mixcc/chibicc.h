@@ -240,6 +240,11 @@ struct Node {
   Node *els;
   Node *init;
   Node *inc;
+#ifdef MIX_TARGET
+  Token *else_tok;
+  Token *block_open;
+  Token *block_close;
+#endif
 
   // "break" and "continue" labels
   char *brk_label;

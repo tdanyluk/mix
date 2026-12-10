@@ -62,7 +62,8 @@ run word-array 0000000001
 ./mixcc -O1 test-mix/word-array.c > "$tmp/test-program.mixal"
 if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' (LDA|ADD) VALUES,1$' "$tmp/test-program.mixal" ||
-   ! grep -Eq ' MOVE .*\(3\)$' "$tmp/test-program.mixal"; then
+   ! grep -Eq ' MOVE .*\(3\)$' "$tmp/test-program.mixal" ||
+   ! grep -Fxq '* } // for' "$tmp/test-program.mixal"; then
   echo "word-array: missing direct, indexed, or MOVE access" >&2
   exit 1
 fi
@@ -137,10 +138,33 @@ if grep -Eq '(^| )NOP$' "$tmp/test-program.mixal"; then
   exit 1
 fi
 run block-comments 0000000001
-./mixcc -O1 test-mix/block-comments.c > "$tmp/test-program.mixal"
-for block in if else while for do; do
-  if ! grep -Fxq "* } // $block" "$tmp/test-program.mixal"; then
-    echo "block-comments: missing $block closing comment" >&2
+for opt in default -O1; do
+  if [ "$opt" = default ]; then
+    ./mixcc test-mix/block-comments.c > "$tmp/test-program.mixal"
+  else
+    ./mixcc -O1 test-mix/block-comments.c > "$tmp/test-program.mixal"
+  fi
+  for block in if else while for do block; do
+    if ! grep -Fxq "* } // $block" "$tmp/test-program.mixal"; then
+      echo "block-comments ($opt): missing $block closing comment" >&2
+      exit 1
+    fi
+  done
+  for source in \
+    'int main(void)' \
+    'if (n == 0 &&' \
+    'n < 1)' \
+    '} else {' \
+    '} else if (n == 2) {' \
+    '} else' \
+    '} while (0);'; do
+    if ! grep -Fq ": $source" "$tmp/test-program.mixal"; then
+      echo "block-comments ($opt): missing source line: $source" >&2
+      exit 1
+    fi
+  done
+  if [ "$(grep -Ec '^\* [0-9]+: \{$' "$tmp/test-program.mixal")" -ne 4 ]; then
+    echo "block-comments ($opt): missing separate opening braces" >&2
     exit 1
   fi
 done
@@ -221,6 +245,11 @@ run wide-pair 0000000001
 ./mixcc -O1 test-mix/wide-pair.c > "$tmp/test-program.mixal"
 if [ "$(grep -c ' DIV ' "$tmp/test-program.mixal")" -ne 6 ]; then
   echo "wide-pair: quotient and remainder should share each two-word division" >&2
+  exit 1
+fi
+if [ "$(grep -Ec '^\* [0-9]+: \} else \{$' "$tmp/test-program.mixal")" -ne 3 ] ||
+   [ "$(grep -Fc '* } // else' "$tmp/test-program.mixal")" -ne 3 ]; then
+  echo "wide-pair: missing optimized else block comments" >&2
   exit 1
 fi
 run wide-zero 'MIX ERROR'

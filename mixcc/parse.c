@@ -1591,8 +1591,12 @@ static Node *stmt(Token **rest, Token *tok) {
     node->cond = expr(&tok, tok);
     tok = skip(tok, ")");
     node->then = stmt(&tok, tok);
-    if (equal(tok, "else"))
+    if (equal(tok, "else")) {
+#ifdef MIX_TARGET
+      node->else_tok = tok;
+#endif
       node->els = stmt(&tok, tok->next);
+    }
     *rest = tok;
     return node;
   }
@@ -1776,8 +1780,13 @@ static Node *stmt(Token **rest, Token *tok) {
     return node;
   }
 
-  if (equal(tok, "{"))
-    return compound_stmt(rest, tok->next);
+  if (equal(tok, "{")) {
+    Node *node = compound_stmt(rest, tok->next);
+#ifdef MIX_TARGET
+    node->block_open = tok;
+#endif
+    return node;
+  }
 
   return expr_stmt(rest, tok);
 }
@@ -1820,6 +1829,9 @@ static Node *compound_stmt(Token **rest, Token *tok) {
   leave_scope();
 
   node->body = head.next;
+#ifdef MIX_TARGET
+  node->block_close = tok;
+#endif
   *rest = tok->next;
   return node;
 }
@@ -3322,6 +3334,9 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr) {
     fn->va_area = new_lvar("__va_area__", array_of(ty_char, 136));
   fn->alloca_bottom = new_lvar("__alloca_size__", pointer_to(ty_char));
 
+#ifdef MIX_TARGET
+  Token *block_open = tok;
+#endif
   tok = skip(tok, "{");
 
   // [https://www.sigbus.info/n1570#6.4.2.2p1] "__func__" is
@@ -3335,6 +3350,9 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr) {
     new_string_literal(fn->name, array_of(ty_char, strlen(fn->name) + 1));
 
   fn->body = compound_stmt(&tok, tok);
+#ifdef MIX_TARGET
+  fn->body->block_open = block_open;
+#endif
   fn->locals = locals;
   leave_scope();
   resolve_goto_labels();
