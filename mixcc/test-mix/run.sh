@@ -174,6 +174,8 @@ done
 run io 'B MIX TEST'
 run stdio-print '0000000012
 -0000000012
+ABCDE-0000000012
+ABCDE0000000012
 A=-0000000012 B=0000000014:
 0000000000-0000000001
 HELLO
@@ -181,7 +183,8 @@ HELLO
 OUTER=0000000010
 -0000000003'
 run stdio-print-limit 'ABCD-0000000001-0000000002-0000000003-0000000004-0000000005-0000000006
-0000000000000000000100000000020000000003000000000400000000050000000006'
+0000000000000000000100000000020000000003000000000400000000050000000006
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0000000007'
 run stdio-print-literal '0123456789012345678901234567890123456789012345678901234567890123456789'
 run stdio-print-simple '-0000000012'
 ./mixcc -O1 test-mix/stdio-print-simple.c > "$tmp/test-program.mixal"
@@ -254,6 +257,11 @@ N**2=0000000144' 12 examples/square-stdio.c
 run square-stdio 'N=
 N**2=0000000144' -12 examples/square-stdio.c
 run square-stdio 'N=' X examples/square-stdio.c
+./mixcc -O1 examples/square-stdio.c > "$tmp/test-program.mixal"
+if grep -Eq '^(PWORD|PNUM) ' "$tmp/test-program.mixal"; then
+  echo "square-stdio: aligned single-number output should not need formatting helpers" >&2
+  exit 1
+fi
 run square 'N=
 N**2=0000000144' '12ABC' examples/square.c
 run square 'N=

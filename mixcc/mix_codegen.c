@@ -770,6 +770,7 @@ static void print_call(Node *node, bool discard_result) {
   bool newline = len && fmt[len - 1] == '\n';
   int end = len - newline;
   int max_output = 0, count = 0;
+  bool single_nonnegative = false;
   Node *arg = node->args->next;
   for (int i = 0; i < end; i++) {
     if (fmt[i] == '%') {
@@ -783,6 +784,7 @@ static void print_call(Node *node, bool discard_result) {
       Node *value = integer_operand(arg);
       bool nonnegative = arg->ty->kind == TY_CHAR ||
                          (value->kind == ND_NUM && value->val >= 0);
+      single_nonnegative = nonnegative;
       max_output += nonnegative ? 10 : 11;
       count++;
       arg = arg->next;
@@ -813,33 +815,54 @@ static void print_call(Node *node, bool discard_result) {
     return;
   }
 
-  if (count == 1 && end == 2 && !memcmp(fmt, "%d", 2)) {
+  int prefix = end - 2;
+  if (count == 1 && prefix >= 0 && prefix % 5 == 0 &&
+      !memcmp(fmt + prefix, "%d", 2)) {
     int negative = label(), done = label();
+    char *first_word = prefix ? format("PBUF+%d", prefix / 5) : "PBUF";
     expr(node->args->next);
     emit("        STA TMPW");
     format_buffer_clear();
+    for (int i = 0; i < prefix; i += 5) {
+      long word = 0;
+      for (int j = 0; j < 5; j++)
+        word |= (long)format_character((unsigned char)fmt[i + j], literal->tok)
+                << (24 - 6 * j);
+      load_constant(word);
+      if (i)
+        emit("        STA PBUF+%d", i / 5);
+      else
+        emit("        STA PBUF");
+    }
     emit("        LDA TMPW");
     emit("        CHAR");
-    emit("        JAN L%d", negative);
-    emit("        STA PBUF");
-    emit("        STX PBUF+1");
-    emit("        JMP L%d", done);
-    emit("L%d     STX PBUF+2(1:1)", negative);
-    emit("        SRAX 1");
-    emit("        STA PBUF");
-    emit("        STX PBUF+1");
-    emit("        ENTA %d", format_character('-', literal->tok));
-    emit("        STA PBUF(1:1)");
-    emit("L%d     NOP", done);
+    if (!single_nonnegative)
+      emit("        JAN L%d", negative);
+    emit("        STA %s", first_word);
+    emit("        STX PBUF+%d", prefix / 5 + 1);
+    if (!single_nonnegative) {
+      emit("        JMP L%d", done);
+      emit("L%d     STX PBUF+%d(1:1)", negative, prefix / 5 + 2);
+      emit("        SRAX 1");
+      emit("        STA %s", first_word);
+      emit("        STX PBUF+%d", prefix / 5 + 1);
+      emit("        ENTA %d", format_character('-', literal->tok));
+      emit("        STA %s(1:1)", first_word);
+      emit("L%d     NOP", done);
+    }
     format_out("PBUF");
     if (!discard_result) {
-      int neg_return = label(), ret_done = label();
-      emit("        LDA TMPW");
-      emit("        JAN L%d", neg_return);
-      emit("        ENTA %d", 10 + newline);
-      emit("        JMP L%d", ret_done);
-      emit("L%d     ENTA %d", neg_return, 11 + newline);
-      emit("L%d     NOP", ret_done);
+      if (single_nonnegative) {
+        load_constant(prefix + 10 + newline);
+      } else {
+        int neg_return = label(), ret_done = label();
+        emit("        LDA TMPW");
+        emit("        JAN L%d", neg_return);
+        emit("        ENTA %d", prefix + 10 + newline);
+        emit("        JMP L%d", ret_done);
+        emit("L%d     ENTA %d", neg_return, prefix + 11 + newline);
+        emit("L%d     NOP", ret_done);
+      }
     }
     return;
   }
