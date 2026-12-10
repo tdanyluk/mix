@@ -15,7 +15,8 @@ make test-mix
 The `mixcc` driver takes one C source file and writes MIXAL to standard
 output. Pass `-O1` before the source file to enable conservative optimizations;
 constant folding is not performed by the MIX backend. The emitted MIXAL includes
-function boundaries and numbered C source lines as comments. `#include <mix.h>`
+function boundaries, braced control-flow endings, and numbered C source lines
+as comments. `#include <mix.h>`
 provides the MIX builtins. Constant labels reflect their value when it fits in
 a ten-character MIXAL symbol; larger values use generated labels. Functions,
 global arrays, and statically allocated main locals use their C names where

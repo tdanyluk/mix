@@ -136,6 +136,14 @@ if grep -Eq '(^| )NOP$' "$tmp/test-program.mixal"; then
   echo "labels: unnecessary label-only NOP" >&2
   exit 1
 fi
+run block-comments 0000000001
+./mixcc -O1 test-mix/block-comments.c > "$tmp/test-program.mixal"
+for block in if else while for do; do
+  if ! grep -Fxq "* } // $block" "$tmp/test-program.mixal"; then
+    echo "block-comments: missing $block closing comment" >&2
+    exit 1
+  fi
+done
 run io 'B MIX TEST'
 run num 0000000001
 run num-overflow 'MIX ERROR'

@@ -1491,6 +1491,8 @@ static bool copy_word_loop(Node *node) {
   source_comment(code, body->tok);
   emit("        ENT1 %s", object_operand(dest, body->tok, 0));
   emit("        MOVE %s(%ld)", object_operand(src, body->tok, 0), limit->val);
+  if (node->then->kind == ND_BLOCK && !equal(node->then->tok, ";"))
+    fprintf(code, "* } // for\n");
   load_constant(limit->val);
   emit("        STA %s", object_operand(index, body->tok, 0));
   return true;
@@ -1560,6 +1562,11 @@ static bool terminates(Node *node) {
          terminates(node->then) && terminates(node->els);
 }
 
+static void block_end_comment(Node *body, char *kind) {
+  if (body && body->kind == ND_BLOCK && !equal(body->tok, ";"))
+    fprintf(code, "* } // %s\n", kind);
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
@@ -1606,11 +1613,13 @@ static void stmt(Node *node) {
       emit("        JAZ L%d", otherwise);
     }
     stmt(node->then);
+    block_end_comment(node->then, "if");
     if (!optimize || (node->els && !terminates(node->then)))
       emit("        JMP L%d", end);
     emit("L%d     NOP", otherwise);
     if (node->els) {
       stmt(node->els);
+      block_end_comment(node->els, "else");
       emit("L%d     NOP", end);
     } else if (!optimize) {
       emit("L%d     NOP", end);
@@ -1635,6 +1644,7 @@ static void stmt(Node *node) {
       }
     }
     stmt(node->then);
+    block_end_comment(node->then, equal(node->tok, "while") ? "while" : "for");
     emit("L%d     NOP", cont);
     if (node->inc)
       expr(node->inc);
@@ -1647,6 +1657,7 @@ static void stmt(Node *node) {
     int cont = named_label(node->cont_label);
     emit("L%d     NOP", begin);
     stmt(node->then);
+    block_end_comment(node->then, "do");
     emit("L%d     NOP", cont);
     add_type(node->cond);
     if (node->cond->ty->kind == TY_LONG)
