@@ -72,6 +72,8 @@ its input exceeds a MIX integer.
 The [Euler 1 helper version](examples/euler-1-helper.c) uses a `print_int`
 function built from `chr` and `out`; run it with `./euler-1-helper.sh`. Like
 `chr`, this helper prints the magnitude, without a minus sign.
+The [recursive factorial example](examples/factorial.c) prints 10!; run it
+with `./factorial.sh`.
 The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and
 [euler-1-stdio.c](examples/euler-1-stdio.c), runnable with
 `./square-stdio.sh` and `./euler-1-stdio.sh`. The square example accepts signed

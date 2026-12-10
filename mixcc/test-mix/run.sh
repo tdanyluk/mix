@@ -301,6 +301,19 @@ N**2=0000000000' 0 examples/square.c
 run square 'N=
 N**2=1073676289' 32767 examples/square.c
 run euler-1 0000233168 '' examples/euler-1.c
+run factorial 0003628800 '' examples/factorial.c
+./mixcc -O1 examples/factorial.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* BEGIN PROGRAM CODE$/ { code = 1 }
+  code && /^\* [0-9]+: int factorial\(int n\) \{$/ { inside = 1; next }
+  inside && /^\* [0-9]+: } \/\/ factorial$/ { inside = 0; found = 1 }
+  inside && / JMP FACTORIAL$/ { recursive = 1 }
+  inside && / ST5 0,6$/ { frame = 1 }
+  END { exit !(found && recursive && frame) }
+' "$tmp/test-program.mixal"; then
+  echo "factorial: expected a recursive call and stack frame" >&2
+  exit 1
+fi
 run euler-1-helper 0000233168 '' examples/euler-1-helper.c
 ./mixcc -O1 examples/euler-1-helper.c > "$tmp/test-program.mixal"
 if ! grep -Eq '^SUM +ORIG \*\+1$' "$tmp/test-program.mixal" ||
