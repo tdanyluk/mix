@@ -1,0 +1,4 @@
+        ORIG 100
+START   LDA -1
+        HLT
+        END START

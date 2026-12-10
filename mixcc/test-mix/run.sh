@@ -11,6 +11,27 @@ cleanup() {
 trap cleanup 0
 ${CXX:-c++} -std=c++17 -O2 ../mix.cc -o "$tmp/test-emulator"
 
+check_image() {
+  if ! awk '
+    NR == 1 { if ($1 != "ORIG") exit 1; location = $2; next }
+    /^\*/ || /^[[:space:]]*$/ { next }
+    /^[[:space:]]/ { op = $1; arg = $2 }
+    !/^[[:space:]]/ { op = $2; arg = $3 }
+    op == "END" { ended = 1; exit }
+    op == "EQU" { next }
+    op == "ORIG" {
+      if (arg !~ /^\*\+[0-9]+$/) exit 1
+      location += substr(arg, 3)
+      next
+    }
+    { location++ }
+    END { if (!ended || location != 4000) exit 1 }
+  ' "$tmp/test-program.mixal"; then
+    echo "generated program image does not end at word 3999" >&2
+    exit 1
+  fi
+}
+
 run() {
   name=$1
   expected=$2
@@ -23,6 +44,7 @@ run() {
     else
       ./mixcc "$opt" "$source" > "$tmp/test-program.mixal"
     fi
+    check_image
     printf '%s\n' "$input" |
       timeout "$run_timeout" "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
     if [ -s "$tmp/test-error" ]; then
@@ -179,7 +201,11 @@ run main-reference 0000000003
 run main-return 0000000005 0000000005
 run main-return 0000000006 0000000006
 ./mixcc -O1 test-mix/main-return.c > "$tmp/test-program.mixal"
-if ! grep -q '^BOOT *ENT6 3999$' "$tmp/test-program.mixal"; then
+if ! awk '
+  NR == 1 { origin = $2 }
+  /^BOOT +ENT6 / { found = $3 == origin - 1 }
+  END { exit !found }
+' "$tmp/test-program.mixal"; then
   echo "main-return: missing stack setup" >&2
   exit 1
 fi
@@ -271,7 +297,40 @@ run num 0000000001
 run num-overflow 'MIX ERROR'
 run num-unaligned 'MIX ERROR'
 run errors 'MIX ERROR'
-run stack 'MIX ERROR'
+for source in stack stack-frame; do
+  for opt in default -O1; do
+    if [ "$opt" = default ]; then
+      ./mixcc "test-mix/$source.c" > "$tmp/test-program.mixal"
+    else
+      ./mixcc -O1 "test-mix/$source.c" > "$tmp/test-program.mixal"
+    fi
+    check_image
+    if grep -Eq '^LIMIT | CMP[16] LIMIT$' "$tmp/test-program.mixal"; then
+      echo "$source ($opt): unexpected explicit stack check" >&2
+      exit 1
+    fi
+    if timeout 10 "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"; then
+      echo "$source ($opt): overflow unexpectedly succeeded" >&2
+      exit 1
+    fi
+    if [ -s "$tmp/test-output" ] ||
+       ! grep -Eq 'Invalid address: -[0-9]+ \(possible stack overflow or invalid pointer\)' "$tmp/test-error"; then
+      echo "$source ($opt): incorrect overflow diagnostic" >&2
+      cat "$tmp/test-error" >&2
+      exit 1
+    fi
+  done
+done
+if "$tmp/test-emulator" test-mix/negative-address.mixal > "$tmp/test-output" 2> "$tmp/test-error"; then
+  echo "negative-address: invalid pointer unexpectedly succeeded" >&2
+  exit 1
+fi
+if [ -s "$tmp/test-output" ] ||
+   ! grep -Fq 'Invalid address: -1 (possible stack overflow or invalid pointer)' "$tmp/test-error"; then
+  echo "negative-address: incorrect diagnostic" >&2
+  cat "$tmp/test-error" >&2
+  exit 1
+fi
 run unaligned 'MIX ERROR'
 run square-constant 0000001331 '' examples/square-constant.c
 run simple-square 0000000144

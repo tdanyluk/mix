@@ -357,7 +357,10 @@ int get_m(const State& state, Word instr) {
 
 int get_address(const State& state, Word instr) {
   int addr = get_m(state, instr);
-  if (addr < 0 || addr >= 4000)
+  if (addr < 0)
+    throw MixException("Invalid address: ", addr,
+                       " (possible stack overflow or invalid pointer)");
+  if (addr >= 4000)
     throw MixException("Invalid address: ", addr);
   return addr;
 }
@@ -673,7 +676,7 @@ const std::vector<OpDesc> op_table = {
     {compare, 2},  {compare, 2},  {compare, 2},  {compare, 2},
 };
 
-void SimulateMix(State& state) {
+bool SimulateMix(State& state) {
   int last_instruction = 0;
   try {
     while (!state.halt) {
@@ -690,7 +693,9 @@ void SimulateMix(State& state) {
     std::cerr << "Exception received at instruction address "
               << last_instruction << ":\n";
     std::cerr << e.what() << "\n";
+    return false;
   }
+  return true;
 }
 
 // ---- Parser ----
@@ -1261,7 +1266,7 @@ int main(int argc, char** argv) {
     State state;
     state.mem = std::move(parser_state.mem);
     state.next_instr = parser_state.start_location;
-    SimulateMix(state);
+    return SimulateMix(state) ? 0 : 1;
   }
 
   return 0;

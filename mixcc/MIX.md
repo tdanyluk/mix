@@ -97,7 +97,7 @@ private static slots and do not need a stack frame. Larger leaf functions use
 stack frames when necessary. Recursive and other non-leaf functions retain
 the ordinary calling convention. A non-reentrant `main` can
 use static local storage even when it calls other functions; stack setup is
-retained for those calls. One-word integer parameters can use their incoming
+retained when needed. One-word integer parameters can use their incoming
 stack slots directly instead of being copied into a second slot.
 Simple leaf functions that cannot change the stack pointer can access integer
 parameters relative to it without a frame. A stack-free leaf with exactly one
@@ -124,9 +124,13 @@ function arguments and returns, comparisons with scalar variables or integer con
 division or remainder by a nonzero signed `int` or positive one-word constant.
 Other long-long operations and conversions back to `int` are rejected.
 
-Generated code uses a stack in the same 4000-word memory as code and data.
-Stack exhaustion, division by zero, and unaligned word or device addresses
-print `MIX ERROR` on device 19 and halt. Device buffers must be large enough:
+Generated code uses a downward-growing stack below the program and static data
+in the same 4000-word memory. A negative memory access stops the bundled emulator
+with an error mentioning possible stack overflow; invalid pointers can also
+cause this error. The emulator exits with a nonzero status on such an error.
+On other MIX implementations, out-of-range address behavior
+may differ. Division by zero and unaligned word or device addresses print
+`MIX ERROR` on device 19 and halt. Device buffers must be large enough:
 the compiler cannot check their size through a pointer.
 Zero-initialized storage is reserved with `ORIG`; this relies on the bundled
 emulator initializing memory to zero and is not portable to machines that do

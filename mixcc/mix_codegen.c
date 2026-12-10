@@ -44,7 +44,6 @@ static File *source_file;
 static char *source_position;
 static int source_line_number;
 static bool need_fail;
-static bool need_limit;
 static bool need_tmpa;
 static bool need_tmpv;
 static bool need_tmpr;
@@ -130,7 +129,6 @@ static void emit(char *fmt, ...) {
     }
   }
   need_fail |= uses_symbol(line, "FAIL");
-  need_limit |= uses_symbol(line, "LIMIT");
   need_tmpa |= uses_symbol(line, "TMPA");
   need_tmpv |= uses_symbol(line, "TMPV");
   need_tmpr |= uses_symbol(line, "TMPR");
@@ -598,8 +596,6 @@ static void block_end_comment(Node *body, char *kind) {
 static void push(void) {
   if (static_frame)
     main_uses_stack = true;
-  emit("        CMP6 LIMIT");
-  emit("        JLE FAIL");
   emit("        STA 0,6");
   emit("        DEC6 1");
 }
@@ -2479,24 +2475,16 @@ static void function(Obj *fn) {
       frameless_parameters = false;
       return;
     }
-    emit("        ENT1 -%d,6", words + 1);
   } else {
-    emit("%s     ENT1 -%d,6", object_label(fn), words + 2);
+    emit("%s     STZ 0,6", object_label(fn));
   }
-  emit("        CMP1 LIMIT");
-  emit("        JLE FAIL");
   if (!leaf) {
-    emit("        STZ 0,6");
     emit("        STJ 0,6");
     emit("        DEC6 1");
   }
   emit("        ST5 0,6");
   emit("        ENT5 0,6");
   emit("        DEC6 %d", words + 1);
-  if (!optimize) {
-    emit("        CMP6 LIMIT");
-    emit("        JLE FAIL");
-  }
   int i = 0;
   for (Obj *p = fn->params; p; p = p->next) {
     if (direct_integer_parameter(fn, p)) {
@@ -2710,8 +2698,6 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     emit("FAIL    OUT MESSAGE(19)");
     emit("        HLT");
   }
-  if (!optimize || need_limit)
-    emit("LIMIT   CON *");
   if (fclose(code))
     error("closing code buffer: %s", strerror(errno));
 
@@ -2741,7 +2727,9 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   if (image_words >= 3999)
     error("program and static data do not fit in MIX memory");
 
-  fprintf(out, "        ORIG 0\n");
+  // Leave the entire region below the image available for the downward stack.
+  int image_start = 4000 - image_words;
+  fprintf(out, "        ORIG %d\n", image_start);
   if (!optimize || need_tmpa)
     fprintf(out, "TMPA    CON 0\n");
   if (!optimize || need_tmpv)
@@ -2800,7 +2788,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
         }
   fprintf(out, "* BEGIN PROGRAM CODE\n");
   if (needs_startup) {
-    fprintf(out, "%s   ENT6 3999\n", direct_main ? "BOOT" : "START");
+    fprintf(out, "%s   ENT6 %d\n", direct_main ? "BOOT" : "START", image_start - 1);
     if (!direct_main)
       fprintf(out, "        ENT5 0\n");
     if (direct_main)
