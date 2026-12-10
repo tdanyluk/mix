@@ -118,6 +118,26 @@ run binary-operands 0000000001
 run branches 0000000001
 run reserved 0000000001
 run object-labels 0000000001
+run declaration-comments 0000000006
+./mixcc -O1 test-mix/declaration-comments.c > "$tmp/test-program.mixal"
+awk '/^\* BEGIN PROGRAM CODE$/ { exit } { print }' "$tmp/test-program.mixal" > "$tmp/test-expected"
+for declaration in \
+  '5: int first[2];' '5: int second[3];' '6: char plain[6];' \
+  '7: unsigned char letters[6];' '8: int (*matrix_ptr)[2];' \
+  '10: int value;' '15: int value;' '16: int row[2];' \
+  '17: int *pointer;' '18: int (*row_pointer)[2];' '19: int total;' \
+  '20: int i;'; do
+  if ! grep -Fxq "* $declaration" "$tmp/test-expected"; then
+    echo "declaration-comments: missing $declaration" >&2
+    exit 1
+  fi
+done
+if grep -Eq ' = |for \(' "$tmp/test-expected" ||
+   ! grep -Fq ': number value = 4;' "$tmp/test-program.mixal" ||
+   ! grep -Fq ': for (int i = 0; i < 1; i = i + 1)' "$tmp/test-program.mixal"; then
+  echo "declaration-comments: incorrect data or code comments" >&2
+  exit 1
+fi
 run initializers 0000000001
 ./mixcc -O1 test-mix/initializers.c > "$tmp/test-program.mixal"
 if ! grep -Eq ' STZ ARRAY\+1$' "$tmp/test-program.mixal" ||

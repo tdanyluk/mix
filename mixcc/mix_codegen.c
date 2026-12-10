@@ -528,6 +528,48 @@ static void source_comment(FILE *out, Token *tok) {
   fprintf(out, "* %d: %.*s\n", line, (int)(end - start), start);
 }
 
+static void variable_declarator(FILE *out, Type *ty, char *name) {
+  if (ty->kind == TY_PTR || ty->kind == TY_ARRAY) {
+    char *declarator;
+    if (ty->kind == TY_ARRAY)
+      declarator = format("%s[%d]", name, ty->array_len);
+    else if (ty->base->kind == TY_ARRAY)
+      declarator = format("(*%s)", name);
+    else
+      declarator = format("*%s", name);
+    variable_declarator(out, ty->base, declarator);
+    free(declarator);
+    return;
+  }
+  switch (ty->kind) {
+  case TY_VOID:
+    fprintf(out, "void %s", name);
+    return;
+  case TY_CHAR:
+    while (ty->origin)
+      ty = ty->origin;
+    fprintf(out, "%s %s", ty == ty_uchar ? "unsigned char" : "char", name);
+    return;
+  case TY_INT:
+    fprintf(out, "int %s", name);
+    return;
+  case TY_LONG:
+    fprintf(out, "long long %s", name);
+    return;
+  default:
+    error("unsupported type in MIX variable declaration");
+  }
+}
+
+static void variable_comment(FILE *out, Obj *v) {
+  Token *tok = v->tok;
+  char *name = format("%.*s", tok->len, tok->loc);
+  fprintf(out, "* %d: ", source_line(tok));
+  variable_declarator(out, v->ty, name);
+  fprintf(out, ";\n");
+  free(name);
+}
+
 static void source_comment_through(Token *first, Token *last) {
   Token *end = first;
   while (end && end != last)
@@ -2745,7 +2787,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
       continue;
     int words = (v->ty->size + 4) / 5;
     if (v->tok)
-      source_comment(out, v->tok);
+      variable_comment(out, v);
     fprintf(out, "%s      ORIG *+%d\n", object_label(v), words);
   }
   for (Obj *fn = program; fn; fn = fn->next)
@@ -2753,7 +2795,7 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
       for (Obj *v = fn->locals; v; v = v->next)
         if (v->mix_static_local) {
           if (v->tok)
-            source_comment(out, v->tok);
+            variable_comment(out, v);
           fprintf(out, "%s      ORIG *+%d\n", object_label(v), (v->ty->size + 4) / 5);
         }
   fprintf(out, "* BEGIN PROGRAM CODE\n");
