@@ -130,6 +130,7 @@ element with a simple index use direct indexed word access.
 Scalar compound addition, subtraction, and multiplication with side-effect-free,
 independent operands use direct scalar access.
 Discarded postfix integer updates avoid computing their old value.
+Loop conditions that are positive one-word integer literals do not generate a test.
 Integer array accesses with a variable index plus an in-array constant offset
 use indexed word operands; comparisons can branch directly on those operands.
 Unused compiler-generated static temporaries do not reserve storage.

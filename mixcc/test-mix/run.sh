@@ -284,6 +284,17 @@ if ! awk '
   exit 1
 fi
 run flow 0000000001
+run constant-loop 0000000001
+./mixcc -O1 test-mix/constant-loop.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* [0-9]+: while \(1\) \{$/ { inside = 1; next }
+  inside && /^\* [0-9]+:/ { found = 1; inside = 0 }
+  inside && / (ENTA|JAZ) / { test = 1 }
+  END { exit !(found && !test) }
+' "$tmp/test-program.mixal"; then
+  echo "constant-loop: unnecessary always-true test" >&2
+  exit 1
+fi
 run labels 0000000001
 ./mixcc -O1 test-mix/labels.c > "$tmp/test-program.mixal"
 if grep -Eq '(^| )NOP$' "$tmp/test-program.mixal"; then

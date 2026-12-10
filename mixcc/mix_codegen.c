@@ -2562,11 +2562,17 @@ static void stmt(Node *node) {
     emit("L%d     NOP", begin);
     if (node->cond) {
       add_type(node->cond);
-      if (optimize || node->cond->ty->kind == TY_LONG)
-        branch_false(node->cond, end);
-      else {
-        expr(node->cond);
-        emit("        JAZ L%d", end);
+      bool always_true = node->cond->kind == ND_NUM &&
+                         node->cond->ty->kind == TY_INT &&
+                         !node->cond->ty->is_unsigned &&
+                         node->cond->val > 0 && node->cond->val <= 1073741823;
+      if (!optimize || !always_true) {
+        if (optimize || node->cond->ty->kind == TY_LONG)
+          branch_false(node->cond, end);
+        else {
+          expr(node->cond);
+          emit("        JAZ L%d", end);
+        }
       }
     }
     scoped_stmt(node->then, equal(node->tok, "while") ? "while" : "for");
