@@ -467,15 +467,19 @@ static bool has_user_call(Node *node) {
   return has_call(node, NULL);
 }
 
-static void source_comment(FILE *out, Token *tok) {
+static char *source_line_start(Token *tok) {
   while (tok->origin)
     tok = tok->origin;
   char *start = tok->loc;
   while (start > tok->file->contents && start[-1] != '\n')
     start--;
-  if (start == last_source_line)
-    return;
-  last_source_line = start;
+  return start;
+}
+
+static int source_line(Token *tok) {
+  while (tok->origin)
+    tok = tok->origin;
+  char *start = source_line_start(tok);
   if (source_file != tok->file || start < source_position) {
     source_file = tok->file;
     source_position = source_file->contents;
@@ -484,12 +488,21 @@ static void source_comment(FILE *out, Token *tok) {
   while (source_position < start)
     if (*source_position++ == '\n')
       source_line_number++;
+  return source_line_number;
+}
+
+static void source_comment(FILE *out, Token *tok) {
+  char *start = source_line_start(tok);
+  if (start == last_source_line)
+    return;
+  last_source_line = start;
+  int line = source_line(tok);
   char *end = start;
   while (*end && *end != '\n')
     end++;
   while (start < end && (*start == ' ' || *start == '\t'))
     start++;
-  fprintf(out, "* %d: %.*s\n", source_line_number, (int)(end - start), start);
+  fprintf(out, "* %d: %.*s\n", line, (int)(end - start), start);
 }
 
 static void source_comment_through(Token *first, Token *last) {
@@ -509,8 +522,12 @@ static void source_comment_through(Token *first, Token *last) {
 }
 
 static void block_end_comment(Node *body, char *kind) {
-  if (body && body->kind == ND_BLOCK && body->block_open)
-    fprintf(code, "* } // %s\n", kind);
+  if (body && body->kind == ND_BLOCK && body->block_open) {
+    if (body->block_close)
+      fprintf(code, "* %d: } // %s\n", source_line(body->block_close), kind);
+    else
+      fprintf(code, "* } // %s\n", kind);
+  }
 }
 
 static void push(void) {
@@ -1960,7 +1977,7 @@ static void function(Obj *fn) {
       last = last->next;
     if (!last || last->kind != ND_RETURN)
       emit("        HLT");
-    fprintf(code, "* } // %s\n", fn->name);
+    block_end_comment(fn->body, fn->name);
     static_frame = false;
     return;
   }
@@ -1972,7 +1989,7 @@ static void function(Obj *fn) {
       if (!optimize || !terminates(fn->body))
         emit("        ENTA 0");
       emit("L%d     JSJ 0,2", return_label);
-      fprintf(code, "* } // %s\n", fn->name);
+      block_end_comment(fn->body, fn->name);
       return;
     }
     emit("        ENT1 -%d,6", words + 1);
@@ -2016,7 +2033,7 @@ static void function(Obj *fn) {
   if (!leaf)
     emit("        INC6 1");
   emit("        JSJ 0,%d", leaf ? 2 : 1);
-  fprintf(code, "* } // %s\n", fn->name);
+  block_end_comment(fn->body, fn->name);
 }
 
 void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {

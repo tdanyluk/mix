@@ -63,7 +63,7 @@ run word-array 0000000001
 if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' (LDA|ADD) VALUES,1$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' MOVE .*\(3\)$' "$tmp/test-program.mixal" ||
-   ! grep -Fxq '* } // for' "$tmp/test-program.mixal"; then
+   ! grep -Eq '^\* [0-9]+: } // for$' "$tmp/test-program.mixal"; then
   echo "word-array: missing direct, indexed, or MOVE access" >&2
   exit 1
 fi
@@ -112,7 +112,7 @@ fi
 ./mixcc -O1 test-mix/leaf.c > "$tmp/test-program.mixal"
 if ! awk '
   /^\* [0-9]+: int output_value\(void\) \{$/ { inside = 1; next }
-  /^\* } \/\/ output_value$/ { inside = 0 }
+  /^\* [0-9]+: } \/\/ output_value$/ { inside = 0 }
   inside && / STJ TMPA$/ { saved = 1 }
   inside && / JSJ 0,2$/ { returned = 1 }
   inside && / (ST5|ENT5) / { frame = 1 }
@@ -144,9 +144,12 @@ for opt in default -O1; do
   else
     ./mixcc -O1 test-mix/block-comments.c > "$tmp/test-program.mixal"
   fi
-  for block in if else while for do block; do
-    if ! grep -Fxq "* } // $block" "$tmp/test-program.mixal"; then
-      echo "block-comments ($opt): missing $block closing comment" >&2
+  for closing in \
+    '12: } // if' '14: } // else' '19: } // if' '22: } // else' \
+    '25: } // block' '27: } // if' '28: } // else' \
+    '31: } // while' '34: } // for' '37: } // do' '41: } // main'; do
+    if ! grep -Fxq "* $closing" "$tmp/test-program.mixal"; then
+      echo "block-comments ($opt): missing closing comment: $closing" >&2
       exit 1
     fi
   done
@@ -196,7 +199,7 @@ if [ "$instructions" -gt 11 ] ||
    ! grep -q '^\* 9: return 0;$' "$tmp/test-program.mixal" ||
    grep -Eq '^(START +ENT6|F[0-9]+ +EQU)| JMP F[0-9]+$' "$tmp/test-program.mixal" ||
    grep -Eq ' JMP L[0-9]+$' "$tmp/test-program.mixal" ||
-   ! grep -q '^\* } // main$' "$tmp/test-program.mixal"; then
+   ! grep -q '^\* 10: } // main$' "$tmp/test-program.mixal"; then
   echo "simple-square: missing optimization or source comments" >&2
   exit 1
 fi
@@ -248,7 +251,7 @@ if [ "$(grep -c ' DIV ' "$tmp/test-program.mixal")" -ne 6 ]; then
   exit 1
 fi
 if [ "$(grep -Ec '^\* [0-9]+: \} else \{$' "$tmp/test-program.mixal")" -ne 3 ] ||
-   [ "$(grep -Fc '* } // else' "$tmp/test-program.mixal")" -ne 3 ]; then
+   [ "$(grep -Ec '^\* [0-9]+: } // else$' "$tmp/test-program.mixal")" -ne 3 ]; then
   echo "wide-pair: missing optimized else block comments" >&2
   exit 1
 fi
