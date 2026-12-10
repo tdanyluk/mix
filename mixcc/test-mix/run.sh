@@ -216,6 +216,7 @@ fi
 run wide 0000000001
 run wide-add 0000000001
 run wide-mul 0000000001
+run wide-functions 0000000001
 run wide-pair 0000000001
 ./mixcc -O1 test-mix/wide-pair.c > "$tmp/test-program.mixal"
 if [ "$(grep -c ' DIV ' "$tmp/test-program.mixal")" -ne 6 ]; then

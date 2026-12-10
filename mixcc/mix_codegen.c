@@ -739,6 +739,12 @@ static void call(Node *node, bool discard_result) {
     expr(a);
     push();
     n++;
+    if (a->ty->kind == TY_LONG) {
+      emit("        STX TMPA");
+      emit("        LDA TMPA");
+      push();
+      n++;
+    }
   }
   emit("        JMP %s", object_label(fn));
   if (n)
@@ -967,6 +973,9 @@ static void wide_expr(Node *node) {
     emit("        STX TMPV");
     emit("        LDAN TMPA");
     emit("        LDXN TMPV");
+    return;
+  case ND_FUNCALL:
+    call(node, false);
     return;
   case ND_ADD:
   case ND_SUB:
@@ -1875,8 +1884,6 @@ static void stmt(Node *node) {
 
 static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
-  if (fn->ty->return_ty->kind == TY_LONG)
-    error_tok(fn->tok, "long long function returns are not supported on MIX");
   if (fn->ty->is_variadic)
     error_tok(fn->tok, "variadic functions are not supported");
   static_frame = optimize && !strcmp(fn->name, "main") && !has_user_call(fn->body);
@@ -1892,10 +1899,7 @@ static void function(Obj *fn) {
       name_object(v);
   }
   for (Obj *p = fn->params; p; p = p->next)
-    if (p->ty->kind == TY_LONG)
-      error_tok(fn->tok, "long long parameters are not supported on MIX");
-    else
-      nparams++;
+    nparams += p->ty->kind == TY_LONG ? 2 : 1;
   if (words > 3990 || nparams > 3990)
     error_tok(fn->tok, "function frame is too large for MIX");
   bool leaf = optimize && !static_frame && !has_user_call(fn->body);
@@ -1946,14 +1950,19 @@ static void function(Obj *fn) {
   emit("        CMP6 LIMIT");
   emit("        JLE FAIL");
   int i = 0;
-  for (Obj *p = fn->params; p; p = p->next, i++) {
+  for (Obj *p = fn->params; p; p = p->next) {
     emit("        LDA %d,5", nparams + !leaf - i);
     if (p->ty->kind == TY_CHAR) {
       emit("        STZ %d,5", p->offset);
       emit("        STA %d,5(1:1)", p->offset);
+    } else if (p->ty->kind == TY_LONG) {
+      emit("        STA %d,5", p->offset);
+      emit("        LDA %d,5", nparams + !leaf - i - 1);
+      emit("        STA %d,5", p->offset + 1);
     } else {
       emit("        STA %d,5", p->offset);
     }
+    i += p->ty->kind == TY_LONG ? 2 : 1;
   }
   stmt(fn->body);
   if (!optimize || !terminates(fn->body))
