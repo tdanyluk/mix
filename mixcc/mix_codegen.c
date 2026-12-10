@@ -571,6 +571,7 @@ static void expr(Node *node);
 static void wide_expr(Node *node);
 static void branch_condition(Node *node, int target, bool when_true);
 static void stmt(Node *node);
+static bool register_parameter(Obj *fn);
 
 static void byte_address_to_word(bool aligned) {
   emit("        STA TMPA");
@@ -1096,6 +1097,11 @@ static void call(Node *node, bool discard_result) {
     error_tok(node->tok, "function %s has no definition", fn->name);
   if (fn->ty->is_variadic)
     error_tok(node->tok, "variadic functions are not supported");
+  if (register_parameter(fn)) {
+    expr(a);
+    emit("        JMP %s", object_label(fn));
+    return;
+  }
   if (static_frame)
     main_uses_stack = true;
   int n = 0;
@@ -2325,6 +2331,17 @@ static bool stack_free_leaf_body(Node *node) {
   return false;
 }
 
+static bool register_parameter(Obj *fn) {
+  if (!optimize || !fn->is_definition || !fn->params || fn->params->next ||
+      fn->params->ty->kind != TY_INT || fn->params->ty->is_unsigned ||
+      has_user_call(fn->body) || !stack_free_leaf_body(fn->body))
+    return false;
+  for (Obj *v = fn->locals; v; v = v->next)
+    if (v != fn->params && v != fn->alloca_bottom)
+      return false;
+  return true;
+}
+
 static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
   if (fn->ty->is_variadic)
@@ -2390,7 +2407,8 @@ static void function(Obj *fn) {
     if (static_leaf) {
       int i = 0;
       for (Obj *p = fn->params; p; p = p->next) {
-        emit("        LDA %d,6", nparams - i);
+        if (!register_parameter(fn))
+          emit("        LDA %d,6", nparams - i);
         if (p->ty->kind == TY_CHAR) {
           emit("        STZ %s", object_operand(p, p->tok, 0));
           emit("        STA %s(1:1)", object_operand(p, p->tok, 0));

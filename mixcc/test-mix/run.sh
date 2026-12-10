@@ -67,6 +67,12 @@ if ! awk '
   echo "static-leaf: expected static locals without a stack frame" >&2
   exit 1
 fi
+run register-parameter 0000000042
+./mixcc -O1 test-mix/register-parameter.c > "$tmp/test-program.mixal"
+if grep -Eq '^BOOT | (ENT6|DEC6|INC6|CMP6|LD6|ST6)( |$)|,6([(: ]|$)|^LIMIT ' "$tmp/test-program.mixal"; then
+  echo "register-parameter: unexpected stack setup or access" >&2
+  exit 1
+fi
 run void-return 0000000001
 ./mixcc -O1 test-mix/void-return.c > "$tmp/test-program.mixal"
 if ! awk '
@@ -297,21 +303,20 @@ N**2=1073676289' 32767 examples/square.c
 run euler-1 0000233168 '' examples/euler-1.c
 run euler-1-helper 0000233168 '' examples/euler-1-helper.c
 ./mixcc -O1 examples/euler-1-helper.c > "$tmp/test-program.mixal"
-if ! grep -Eq '^BOOT +ENT6 3999$' "$tmp/test-program.mixal" ||
-   ! grep -Eq '^SUM +ORIG \*\+1$' "$tmp/test-program.mixal" ||
-   grep -Eq '^MAIN +ENT1 ' "$tmp/test-program.mixal"; then
-  echo "euler-1-helper: expected stack setup and a static main frame" >&2
+if ! grep -Eq '^SUM +ORIG \*\+1$' "$tmp/test-program.mixal" ||
+   grep -Eq '^BOOT | (ENT6|DEC6|INC6|CMP6|LD6|ST6)( |$)|,6([(: ]|$)|^LIMIT ' "$tmp/test-program.mixal"; then
+  echo "euler-1-helper: expected static locals and no stack access" >&2
   exit 1
 fi
 if ! awk '
   /^\* BEGIN PROGRAM CODE$/ { code = 1 }
   code && /^\* [0-9]+: void print_int\(int value\) \{$/ { inside = 1; next }
   /^\* [0-9]+: } \/\/ print_int$/ { inside = 0 }
-  inside && / LDA 1,6$/ { direct = 1 }
+  inside && / STA VALUE$/ { direct = 1 }
   inside && / (CMP[16]|ENT5|ST5|DEC6|INC6) / { frame = 1 }
   END { exit !(direct && !frame) }
 ' "$tmp/test-program.mixal"; then
-  echo "euler-1-helper: expected frameless stack-relative parameter access" >&2
+  echo "euler-1-helper: expected a register parameter without a stack frame" >&2
   exit 1
 fi
 run euler-1-stdio 0000233168 '' examples/euler-1-stdio.c

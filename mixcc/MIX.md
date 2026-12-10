@@ -94,8 +94,10 @@ use static local storage even when it calls other functions; stack setup is
 retained for those calls. One-word integer parameters can use their incoming
 stack slots directly instead of being copied into a second slot.
 Simple leaf functions that cannot change the stack pointer can access integer
-parameters relative to it without a frame. Void functions do not generate a
-zero return value when returning or falling through.
+parameters relative to it without a frame. A stack-free leaf with exactly one
+integer parameter and no other locals receives its argument in the accumulator.
+Void functions do not generate a zero return value when returning or falling
+through.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and
