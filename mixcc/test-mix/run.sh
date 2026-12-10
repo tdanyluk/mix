@@ -10,6 +10,7 @@ cleanup() {
 }
 trap cleanup 0
 ${CXX:-c++} -std=c++17 -O2 ../mix.cc -o "$tmp/test-emulator"
+sh test-mix/run-script.sh
 
 check_image() {
   if ! awk '

@@ -12,6 +12,16 @@ make mixcc
 make test-mix
 ```
 
+To compile and run any supported C program with `-O1`, use:
+
+```sh
+./run.sh examples/euler-1.c
+```
+
+The script builds the compiler and emulator if needed, passes standard input to
+the program, and removes its temporary MIXAL file after execution. Source paths
+are relative to the caller's current directory.
+
 The `mixcc` driver takes one C source file and writes MIXAL to standard
 output. Pass `-O1` before the source file to enable conservative optimizations;
 constant folding is not performed by the MIX backend. The emitted MIXAL includes
