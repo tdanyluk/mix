@@ -36,6 +36,7 @@ static bool static_frame;
 static int main_frame_words;
 static bool main_uses_stack;
 static bool main_referenced;
+static bool direct_main;
 static char *last_source_line;
 static File *source_file;
 static char *source_position;
@@ -1093,6 +1094,8 @@ static void call(Node *node, bool discard_result) {
     error_tok(node->tok, "function %s has no definition", fn->name);
   if (fn->ty->is_variadic)
     error_tok(node->tok, "variadic functions are not supported");
+  if (static_frame)
+    main_uses_stack = true;
   int n = 0;
   for (; a; a = a->next) {
     expr(a);
@@ -2266,7 +2269,7 @@ static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
   if (fn->ty->is_variadic)
     error_tok(fn->tok, "variadic functions are not supported");
-  static_frame = optimize && !strcmp(fn->name, "main") && !has_user_call(fn->body);
+  static_frame = direct_main && !strcmp(fn->name, "main");
   int words = 0, nparams = 0;
   for (Obj *v = fn->locals; v; v = v->next) {
     if (v == fn->alloca_bottom)
@@ -2521,11 +2524,10 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   }
   if (!main_fn || main_fn->params)
     error("MIX program requires main(void)");
-  bool direct_main = optimize && !has_user_call(main_fn->body);
-  if (direct_main)
-    for (Obj *fn = program; fn; fn = fn->next)
-      if (fn->is_function && fn->is_definition && has_call(fn->body, main_fn))
-        main_referenced = true;
+  for (Obj *fn = program; fn; fn = fn->next)
+    if (fn->is_function && fn->is_definition && has_call(fn->body, main_fn))
+      main_referenced = true;
+  direct_main = optimize && (!has_user_call(main_fn->body) || !main_referenced);
 
   char *body = NULL;
   size_t len = 0;
