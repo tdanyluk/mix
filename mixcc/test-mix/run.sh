@@ -54,6 +54,7 @@ reject() {
 run example 0000000034
 run bytes 0000000001
 run functions 0000000001
+run parameter-slots 0000000001
 run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001
@@ -283,9 +284,11 @@ if ! awk '
   /^\* [0-9]+: } \/\/ print_int$/ { inside = 0 }
   inside && / CMP1 LIMIT$/ { checked = 1 }
   inside && / CMP6 LIMIT$/ { redundant = 1 }
-  END { exit !(checked && !redundant) }
+  inside && / LDA 1,5$/ { direct = 1 }
+  inside && / STA -1,5$/ { copied = 1 }
+  END { exit !(checked && !redundant && direct && !copied) }
 ' "$tmp/test-program.mixal"; then
-  echo "euler-1-helper: incorrect leaf frame checks" >&2
+  echo "euler-1-helper: incorrect leaf frame checks or parameter access" >&2
   exit 1
 fi
 run euler-1-stdio 0000233168 '' examples/euler-1-stdio.c

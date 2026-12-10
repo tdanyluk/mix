@@ -2265,6 +2265,15 @@ static void stmt(Node *node) {
   }
 }
 
+static bool direct_integer_parameter(Obj *fn, Obj *var) {
+  if (!optimize || var->ty->kind != TY_INT || var->ty->is_unsigned)
+    return false;
+  for (Obj *p = fn->params; p; p = p->next)
+    if (p == var)
+      return true;
+  return false;
+}
+
 static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
   if (fn->ty->is_variadic)
@@ -2275,6 +2284,8 @@ static void function(Obj *fn) {
     if (v == fn->alloca_bottom)
       continue;
     check_type(v->ty, v->tok ? v->tok : fn->tok);
+    if (direct_integer_parameter(fn, v))
+      continue;
     int size = (v->ty->size + 4) / 5;
     v->offset = static_frame ? words : -words - size;
     words += size;
@@ -2286,6 +2297,12 @@ static void function(Obj *fn) {
   if (words > 3990 || nparams > 3990)
     error_tok(fn->tok, "function frame is too large for MIX");
   bool leaf = optimize && !static_frame && !has_user_call(fn->body);
+  int param_word = 0;
+  for (Obj *p = fn->params; p; p = p->next) {
+    if (direct_integer_parameter(fn, p))
+      p->offset = nparams + !leaf - param_word;
+    param_word += p->ty->kind == TY_LONG ? 2 : 1;
+  }
   if (static_frame)
     main_frame_words = words;
   return_label = label();
@@ -2308,7 +2325,7 @@ static void function(Obj *fn) {
   if (leaf) {
     emit("%s     STJ TMPA", object_label(fn));
     emit("        LD2 TMPA(0:2)");
-    if (!words) {
+    if (!words && !nparams) {
       block_contents(fn->body);
       if (!optimize || !terminates(fn->body))
         emit("        ENTA 0");
@@ -2336,6 +2353,10 @@ static void function(Obj *fn) {
   }
   int i = 0;
   for (Obj *p = fn->params; p; p = p->next) {
+    if (direct_integer_parameter(fn, p)) {
+      i++;
+      continue;
+    }
     emit("        LDA %d,5", nparams + !leaf - i);
     if (p->ty->kind == TY_CHAR) {
       emit("        STZ %d,5", p->offset);

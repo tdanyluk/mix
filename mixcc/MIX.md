@@ -90,7 +90,8 @@ Leaf functions without local storage do not need a stack frame; other leaf
 functions still allocate locals on the stack. Recursive and other non-leaf
 functions retain the ordinary calling convention. A non-reentrant `main` can
 use static local storage even when it calls other functions; stack setup is
-retained for those calls.
+retained for those calls. One-word integer parameters can use their incoming
+stack slots directly instead of being copied into a second slot.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and
