@@ -115,6 +115,26 @@ run direct-char 0000000001
 run dynamic-char 0000000001
 run word-array 0000000001
 run indexed-offset 0000000001
+run small-loop 0000000001
+./mixcc -O1 test-mix/small-loop.c > "$tmp/test-program.mixal"
+if [ "$(grep -c 'if (values\[j + 1\] > values\[j\])' "$tmp/test-program.mixal")" -ne 2 ] ||
+   ! grep -Eq ' CMPA VALUES\+2$' "$tmp/test-program.mixal" ||
+   ! grep -Eq ' CMPA VALUES\+1$' "$tmp/test-program.mixal"; then
+  echo "small-loop: expected two specialized loop iterations" >&2
+  exit 1
+fi
+./mixcc -O1 test-mix/unroll-limit.c > "$tmp/test-program.mixal"
+check_image
+if [ "$(grep -c 'for (int i = 0; i < 2; i++)' "$tmp/test-program.mixal")" -ne 1 ]; then
+  echo "unroll-limit: expected retry without unrolling" >&2
+  exit 1
+fi
+"$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
+printf '0000000060\n' > "$tmp/test-expected"
+if [ -s "$tmp/test-error" ] || ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+  echo "unroll-limit: incorrect output after retry" >&2
+  exit 1
+fi
 ./mixcc -O1 test-mix/indexed-offset.c > "$tmp/test-program.mixal"
 if ! awk '
   /^\* [0-9]+: if \(values\[j \+ 1\] <= values\[j\]\)/ { inside = 1; next }

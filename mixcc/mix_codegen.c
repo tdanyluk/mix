@@ -39,6 +39,10 @@ static bool main_referenced;
 static bool direct_main;
 static bool frameless_parameters;
 static bool void_return;
+static Obj *unroll_index;
+static long unroll_value;
+static bool allow_unroll;
+static bool did_unroll;
 static char *last_source_line;
 static File *source_file;
 static char *source_position;
@@ -382,6 +386,28 @@ static bool simple_int_index(Node *index) {
          !index->ty->is_unsigned;
 }
 
+static bool constant_int_index(Obj *array, Node *index, int *offset) {
+  index = integer_operand(index);
+  long value;
+  if (index->kind == ND_NUM) {
+    value = index->val;
+  } else if (unroll_index && index->kind == ND_VAR && index->var == unroll_index) {
+    value = unroll_value;
+  } else if (unroll_index && index->kind == ND_ADD) {
+    Node *base = integer_operand(index->lhs);
+    Node *step = integer_operand(index->rhs);
+    if (base->kind != ND_VAR || base->var != unroll_index || step->kind != ND_NUM)
+      return false;
+    value = unroll_value + step->val;
+  } else {
+    return false;
+  }
+  if (value < 0 || value >= array->ty->array_len)
+    return false;
+  *offset = value;
+  return true;
+}
+
 static bool int_index_parts(Obj *array, Node *index, Obj **variable, int *offset) {
   index = integer_operand(index);
   *offset = 0;
@@ -412,8 +438,7 @@ static bool simple_int_value(Node *node) {
     int offset;
     return int_array_index(node, &array, &index) &&
            (int_index_parts(array, index, &variable, &offset) ||
-            (index->kind == ND_NUM && index->val >= 0 &&
-             index->val < array->ty->array_len));
+            constant_int_index(array, index, &offset));
   }
   if (node->kind == ND_ADD || node->kind == ND_SUB || node->kind == ND_MUL ||
       node->kind == ND_DIV || node->kind == ND_MOD)
@@ -628,6 +653,7 @@ static void expr(Node *node);
 static void wide_expr(Node *node);
 static void branch_condition(Node *node, int target, bool when_true);
 static void stmt(Node *node);
+static void scoped_stmt(Node *node, char *kind);
 static bool register_parameter(Obj *fn);
 
 static void byte_address_to_word(bool aligned) {
@@ -1426,7 +1452,7 @@ static void wide_expr(Node *node) {
   error_tok(node->tok, "long long operation is not supported on MIX");
 }
 
-static bool constant_compound_update(Node *node) {
+static bool constant_compound_parts(Node *node, Node **target, long *change) {
   if (node->kind != ND_COMMA)
     return false;
   add_type(node);
@@ -1449,11 +1475,20 @@ static bool constant_compound_update(Node *node) {
       old->lhs->var != save->lhs->var || step->kind != ND_NUM ||
       step->val < -4095 || step->val > 4095)
     return false;
-  Node *target = address->lhs;
+  *target = address->lhs;
+  *change = value->kind == ND_ADD ? step->val : -step->val;
+  return true;
+}
+
+static bool constant_compound_update(Node *node) {
+  Node *target;
+  long change;
+  if (!constant_compound_parts(node, &target, &change))
+    return false;
   if (target->kind == ND_VAR && target->ty->kind == TY_INT) {
     char *operand = object_operand(target->var, node->tok, 0);
     emit("        LDA %s", operand);
-    emit("        %s %ld", value->kind == ND_ADD ? "INCA" : "DECA", step->val);
+    emit("        INCA %ld", change);
     emit("        STA %s", operand);
     return true;
   }
@@ -1463,7 +1498,7 @@ static bool constant_compound_update(Node *node) {
     return false;
   char *operand = indexed_int_address(array, index, node->tok);
   emit("        LDA %s", operand);
-  emit("        %s %ld", value->kind == ND_ADD ? "INCA" : "DECA", step->val);
+  emit("        INCA %ld", change);
   emit("        STA %s", operand);
   return true;
 }
@@ -1516,9 +1551,9 @@ static void expr(Node *node) {
       Obj *array;
       Node *index;
       if (int_array_index(node, &array, &index)) {
-        if (index->kind == ND_NUM && index->val >= 0 &&
-            index->val < array->ty->array_len) {
-          emit("        LDA %s", object_operand(array, node->tok, index->val));
+        int constant_index;
+        if (constant_int_index(array, index, &constant_index)) {
+          emit("        LDA %s", object_operand(array, node->tok, constant_index));
           return;
         }
         Obj *variable;
@@ -1562,10 +1597,10 @@ static void expr(Node *node) {
       Obj *array;
       Node *index;
       if (int_array_index(node->lhs, &array, &index)) {
-        if (index->kind == ND_NUM && index->val >= 0 &&
-            index->val < array->ty->array_len) {
+        int constant_index;
+        if (constant_int_index(array, index, &constant_index)) {
           expr(node->rhs);
-          emit("        STA %s", object_operand(array, node->tok, index->val));
+          emit("        STA %s", object_operand(array, node->tok, constant_index));
           return;
         }
         Obj *variable;
@@ -1706,15 +1741,15 @@ static void expr(Node *node) {
     Obj *variable;
     int offset;
     if (int_array_index(rhs, &array, &index) &&
-        ((index->kind == ND_NUM && index->val >= 0 &&
-          index->val < array->ty->array_len) ||
+        (constant_int_index(array, index, &offset) ||
          int_index_parts(array, index, &variable, &offset))) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(rhs->ty, rhs->tok);
       expr(node->lhs);
-      char *operand = index->kind == ND_NUM ?
-                      object_operand(array, rhs->tok, index->val) :
+      int constant_index;
+      char *operand = constant_int_index(array, index, &constant_index) ?
+                      object_operand(array, rhs->tok, constant_index) :
                       indexed_int_address(array, index, rhs->tok);
       switch (node->kind) {
       case ND_ADD: emit("        ADD %s", operand); break;
@@ -2006,12 +2041,15 @@ static void branch_condition(Node *node, int target, bool when_true) {
     Node *index;
     int offset;
     if (int_array_index(rhs, &array, &index) &&
-        int_index_parts(array, index, &variable, &offset)) {
+        (constant_int_index(array, index, &offset) ||
+         int_index_parts(array, index, &variable, &offset))) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(rhs->ty, rhs->tok);
       expr(node->lhs);
-      char *operand = indexed_int_address(array, index, rhs->tok);
+      char *operand = constant_int_index(array, index, &offset) ?
+                      object_operand(array, rhs->tok, offset) :
+                      indexed_int_address(array, index, rhs->tok);
       char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
                    node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
                    node->kind == ND_LT ? (when_true ? "JL" : "JGE") :
@@ -2086,6 +2124,111 @@ static Node *copy_loop_init(Node *init) {
     return found;
   }
   return init->kind == ND_EXPR_STMT ? init->lhs : NULL;
+}
+
+static bool unroll_safe(Node *node, bool *specialized) {
+  for (; node; node = node->next) {
+    add_type(node);
+    if (node->kind == ND_FUNCALL || node->kind == ND_ADDR ||
+        node->kind == ND_FOR || node->kind == ND_DO ||
+        node->kind == ND_GOTO || node->kind == ND_LABEL ||
+        node->kind == ND_RETURN || node->kind == ND_STMT_EXPR ||
+        node->kind == ND_CAS || node->kind == ND_EXCH)
+      return false;
+    if ((node->kind == ND_VAR || node->kind == ND_MEMZERO) &&
+        node->var == unroll_index)
+      return false;
+    if (node->kind == ND_DEREF) {
+      Obj *array;
+      Node *index;
+      int offset;
+      if (!int_array_index(node, &array, &index))
+        return false;
+      if (uses_object(index, unroll_index)) {
+        if (!constant_int_index(array, index, &offset))
+          return false;
+        *specialized = true;
+      } else if (!unroll_safe(index, specialized)) {
+        return false;
+      }
+      continue;
+    }
+    if (node->kind == ND_ASSIGN && node->lhs->kind != ND_VAR &&
+        node->lhs->kind != ND_DEREF)
+      return false;
+    if (!unroll_safe(node->lhs, specialized) || !unroll_safe(node->rhs, specialized) ||
+        !unroll_safe(node->cond, specialized) || !unroll_safe(node->then, specialized) ||
+        !unroll_safe(node->els, specialized) || !unroll_safe(node->body, specialized))
+      return false;
+  }
+  return true;
+}
+
+static bool small_loop_condition(Node *cond, Obj *index, long value, bool *result) {
+  if (!cond || (cond->kind != ND_LT && cond->kind != ND_LE))
+    return false;
+  Node *lhs = integer_operand(cond->lhs), *rhs = integer_operand(cond->rhs);
+  if (!((lhs->kind == ND_VAR && lhs->var == index && rhs->kind == ND_NUM) ||
+        (rhs->kind == ND_VAR && rhs->var == index && lhs->kind == ND_NUM)))
+    return false;
+  long left = lhs->kind == ND_NUM ? lhs->val : value;
+  long right = rhs->kind == ND_NUM ? rhs->val : value;
+  *result = cond->kind == ND_LT ? left < right : left <= right;
+  return true;
+}
+
+static bool unroll_small_loop(Node *node) {
+  Node *init = copy_loop_init(node->init);
+  if (!allow_unroll || unroll_index || !init || init->kind != ND_ASSIGN ||
+      init->lhs->kind != ND_VAR || !node->inc || !node->cond)
+    return false;
+  add_type(init);
+  add_type(node->inc);
+  add_type(node->cond);
+  Obj *index = init->lhs->var;
+  Node *initial = integer_operand(init->rhs);
+  if (index->ty->kind != TY_INT || index->ty->is_unsigned ||
+      initial->kind != ND_NUM || initial->val < -4093 || initial->val > 4093)
+    return false;
+  Node *inc = integer_operand(node->inc);
+  if (inc->kind == ND_ADD) {
+    Node *correction = integer_operand(inc->rhs);
+    if (correction->kind != ND_NUM || (correction->val != 1 && correction->val != -1))
+      return false;
+    inc = integer_operand(inc->lhs);
+  }
+  Node *target;
+  long step;
+  if (!constant_compound_parts(inc, &target, &step) ||
+      target->kind != ND_VAR || target->var != index || (step != 1 && step != -1))
+    return false;
+  long value = initial->val;
+  bool condition;
+  bool specialized = false;
+  for (int i = 0; i < 2; i++) {
+    if (!small_loop_condition(node->cond, index, value, &condition) || !condition)
+      return false;
+    unroll_index = index;
+    unroll_value = value;
+    bool safe = unroll_safe(node->then, &specialized);
+    unroll_index = NULL;
+    if (!safe)
+      return false;
+    value += step;
+  }
+  if (!specialized || !small_loop_condition(node->cond, index, value, &condition) || condition)
+    return false;
+  did_unroll = true;
+  stmt(node->init);
+  for (int i = 0; i < 2; i++) {
+    unroll_index = index;
+    unroll_value = initial->val + i * step;
+    scoped_stmt(node->then, "for");
+    unroll_index = NULL;
+  }
+  load_constant(value);
+  emit("        STA %s", object_operand(index, node->tok, 0));
+  return true;
 }
 
 static bool copy_word_loop(Node *node) {
@@ -2215,8 +2358,6 @@ static bool terminates(Node *node) {
   return node->kind == ND_IF && node->els &&
          terminates(node->then) && terminates(node->els);
 }
-
-static void scoped_stmt(Node *node, char *kind);
 
 static bool wide_divmod_if(Node *node) {
   add_type(node->cond);
@@ -2362,6 +2503,8 @@ static void stmt(Node *node) {
   }
   case ND_FOR: {
     if (optimize && copy_word_loop(node))
+      return;
+    if (optimize && unroll_small_loop(node))
       return;
     int begin = label(), end = named_label(node->brk_label);
     int cont = named_label(node->cont_label);
@@ -2778,9 +2921,35 @@ static bool used_static_local(Obj *var, char *body) {
   return !optimize || var->name[0] || uses_symbol(body, object_label(var));
 }
 
-void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
+static void reset_codegen(void) {
+  code = NULL;
+  constants = NULL;
+  object_labels = NULL;
+  format_data = NULL;
+  next_id = return_label = code_words = static_local_words = 0;
+  program = NULL;
+  labels = (HashMap){0};
+  optimize = static_frame = main_uses_stack = main_referenced = false;
+  direct_main = frameless_parameters = void_return = false;
+  unroll_index = NULL;
+  unroll_value = 0;
+  allow_unroll = did_unroll = false;
+  last_source_line = source_position = NULL;
+  source_file = NULL;
+  source_line_number = 0;
+  need_fail = need_tmpa = need_tmpv = need_tmpr = need_tmpw = false;
+  need_format_buffer = need_print_word = need_print_number = false;
+  need_scan_get = need_scan_number = need_scan_count = false;
+  free(last_store);
+  last_store = NULL;
+  pending_labels = (StringArray){0};
+}
+
+static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
+                             bool enable_unroll) {
   program = prog;
   optimize = enable_optimization;
+  allow_unroll = enable_unroll;
   Obj *main_fn = NULL;
   for (Obj *v = program; v; v = v->next) {
     v->offset = label();
@@ -2841,6 +3010,12 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     if (words < 1 || words > 3990)
       error_tok(v->tok, "global object is too large for MIX");
     image_words += words;
+  }
+  if (image_words >= 3999 && did_unroll) {
+    free(body);
+    reset_codegen();
+    mix_codegen_pass(prog, out, enable_optimization, false);
+    return;
   }
   if (image_words >= 3999)
     error("program and static data do not fit in MIX memory");
@@ -2920,4 +3095,8 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     error("writing MIXAL output failed");
   fprintf(out, "        END %s\n", needs_startup && direct_main ? "BOOT" : "START");
   free(body);
+}
+
+void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
+  mix_codegen_pass(prog, out, enable_optimization, enable_optimization);
 }

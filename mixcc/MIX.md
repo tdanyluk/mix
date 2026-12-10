@@ -131,6 +131,10 @@ Discarded postfix integer updates avoid computing their old value.
 Integer array accesses with a variable index plus an in-array constant offset
 use indexed word operands; comparisons can branch directly on those operands.
 Unused compiler-generated static temporaries do not reserve storage.
+Eligible two-iteration loops with constant bounds are unrolled, specializing
+array accesses by their loop index. Loops with calls, indirect accesses, or
+control transfers retain their normal form. If unrolling would make the
+program image too large, the compiler retries without unrolling.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and
