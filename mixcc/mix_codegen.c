@@ -781,7 +781,7 @@ static bool direct_division(Node *node, bool remainder_in_x) {
   return true;
 }
 
-static bool wide_division(Node *node, bool remainder_in_x) {
+static bool wide_division(Node *node, bool remainder_in_x, bool save_quotient) {
   if (node->kind != ND_DIV && node->kind != ND_MOD)
     return false;
   Node *rhs = node->rhs;
@@ -811,7 +811,7 @@ static bool wide_division(Node *node, bool remainder_in_x) {
   emit("        LDA TMPA");
   emit("        SRA 5");
   emit("        DIV %s", divisor);
-  if (node->kind == ND_DIV)
+  if (node->kind == ND_DIV || save_quotient)
     emit("        STA TMPA");
   emit("        STX TMPR");
   emit("        LDA TMPR");
@@ -876,7 +876,7 @@ static void wide_expr(Node *node) {
     return;
   case ND_DIV:
   case ND_MOD:
-    if (wide_division(node, false))
+    if (wide_division(node, false, false))
       return;
     break;
   default:
@@ -1351,7 +1351,7 @@ static void branch_condition(Node *node, int target, bool when_true) {
       while (lhs->kind == ND_CAST && lhs->lhs->ty->kind == TY_LONG)
         lhs = lhs->lhs;
       if ((node->kind == ND_EQ || node->kind == ND_NE) && is_literal && literal == 0 &&
-          lhs->kind == ND_MOD && wide_division(lhs, true)) {
+          lhs->kind == ND_MOD && wide_division(lhs, true, false)) {
         bool zero = (node->kind == ND_EQ) == when_true;
         emit("        %s L%d", zero ? "JXZ" : "JXNZ", target);
         return;
@@ -1598,6 +1598,64 @@ static void block_end_comment(Node *body, char *kind) {
     fprintf(code, "* } // %s\n", kind);
 }
 
+static bool wide_divmod_if(Node *node) {
+  add_type(node->cond);
+  Node *cond = node->cond;
+  if (cond->kind != ND_EQ || cond->lhs->ty->kind != TY_LONG)
+    return false;
+  Node *mod = wide_comparison_operand(cond->lhs);
+  Node *zero = wide_comparison_operand(cond->rhs);
+  if (mod->kind != ND_MOD || zero->kind != ND_NUM || zero->val != 0)
+    return false;
+  Node *dividend = wide_comparison_operand(mod->lhs);
+  Node *divisor = wide_comparison_operand(mod->rhs);
+  if (dividend->kind != ND_VAR || dividend->ty->kind != TY_LONG ||
+      divisor->kind != ND_VAR || divisor->ty->kind != TY_INT)
+    return false;
+  Node *first = node->then;
+  if (first->kind == ND_BLOCK)
+    first = first->body;
+  if (!first || first->kind != ND_EXPR_STMT)
+    return false;
+  add_type(first->lhs);
+  Node *assign = first->lhs;
+  if (assign->kind != ND_ASSIGN || assign->lhs->kind != ND_VAR ||
+      assign->lhs->var != dividend->var)
+    return false;
+  Node *division = wide_comparison_operand(assign->rhs);
+  if (division->kind != ND_DIV)
+    return false;
+  Node *div_lhs = wide_comparison_operand(division->lhs);
+  Node *div_rhs = wide_comparison_operand(division->rhs);
+  if (div_lhs->kind != ND_VAR || div_lhs->var != dividend->var ||
+      div_rhs->kind != ND_VAR || div_rhs->var != divisor->var)
+    return false;
+
+  int otherwise = label(), end = label();
+  if (!wide_division(mod, true, true))
+    unreachable();
+  emit("        JXNZ L%d", otherwise);
+  source_comment(code, first->tok);
+  emit("        STA TMPV");
+  emit("        LDX TMPV");
+  emit("        LDA TMPA");
+  emit("        STA %s", object_operand(dividend->var, assign->tok, 0));
+  emit("        STX %s", object_operand(dividend->var, assign->tok, 1));
+  if (node->then->kind == ND_BLOCK)
+    for (Node *n = first->next; n; n = n->next)
+      stmt(n);
+  block_end_comment(node->then, "if");
+  if (node->els)
+    emit("        JMP L%d", end);
+  emit("L%d     NOP", otherwise);
+  if (node->els) {
+    stmt(node->els);
+    block_end_comment(node->els, "else");
+    emit("L%d     NOP", end);
+  }
+  return true;
+}
+
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO)
@@ -1635,6 +1693,8 @@ static void stmt(Node *node) {
     }
     return;
   case ND_IF: {
+    if (optimize && wide_divmod_if(node))
+      return;
     int otherwise = label(), end = label();
     add_type(node->cond);
     if (optimize || node->cond->ty->kind == TY_LONG)

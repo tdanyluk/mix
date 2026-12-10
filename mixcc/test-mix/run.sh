@@ -210,6 +210,12 @@ if ! grep -q ' ADD NUMBER,1$' "$tmp/test-program.mixal"; then
   exit 1
 fi
 run wide 0000000001
+run wide-pair 0000000001
+./mixcc -O1 test-mix/wide-pair.c > "$tmp/test-program.mixal"
+if [ "$(grep -c ' DIV ' "$tmp/test-program.mixal")" -ne 6 ]; then
+  echo "wide-pair: quotient and remainder should share each two-word division" >&2
+  exit 1
+fi
 run wide-zero 'MIX ERROR'
 run wide-zero-literal 'MIX ERROR'
 reject wide-unsupported 'long long operation is not supported'
