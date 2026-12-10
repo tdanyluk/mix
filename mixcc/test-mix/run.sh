@@ -242,6 +242,11 @@ if ! grep -Eq '^K[0-9]+ +CON 1073741823$' "$tmp/test-program.mixal"; then
 fi
 run square 'N=
 N**2=0000000144' 12 examples/square.c
+run square-stdio 'N=
+N**2=0000000144' 12 examples/square-stdio.c
+run square-stdio 'N=
+N**2=0000000144' -12 examples/square-stdio.c
+run square-stdio 'N=' X examples/square-stdio.c
 run square 'N=
 N**2=0000000144' '12ABC' examples/square.c
 run square 'N=
@@ -249,6 +254,7 @@ N**2=0000000000' 0 examples/square.c
 run square 'N=
 N**2=1073676289' 32767 examples/square.c
 run euler-1 0000233168 '' examples/euler-1.c
+run euler-1-stdio 0000233168 '' examples/euler-1-stdio.c
 run euler-2 0004613732 '' examples/euler-2.c
 ./mixcc -O1 examples/euler-2.c > "$tmp/test-program.mixal"
 if ! awk '/ DIV C2$/ { getline; if ($1 == "JXNZ") found = 1 }

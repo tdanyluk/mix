@@ -68,6 +68,10 @@ The first three Project Euler solutions can be built and run with
 printed as ten decimal digits. The third uses a two-word `long long` because
 its input exceeds a MIX integer.
 `./euler-3b.sh` runs the original version using base-10000 digits instead.
+The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and
+[euler-1-stdio.c](examples/euler-1-stdio.c), runnable with
+`./square-stdio.sh` and `./euler-1-stdio.sh`. The square example accepts signed
+inputs from -32767 through 32767.
 
 The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
