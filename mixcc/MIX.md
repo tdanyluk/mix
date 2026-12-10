@@ -39,6 +39,7 @@ at compile time. The return value is the formatted character count.
 
 `scanf` is also lowered at compile time. Its literal format supports `%d`,
 whitespace, and MIX literal characters, with an `int *` for each conversion.
+Input whitespace is limited to MIX spaces.
 One terminal `IN` reads a line of at most 70 characters; unused input is
 discarded. Integers may have a leading `+` or `-`. The return value is the
 number of assignments completed, and an out-of-range integer prints

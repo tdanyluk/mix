@@ -780,7 +780,10 @@ static void print_call(Node *node, bool discard_result) {
       add_type(arg);
       if (arg->ty->kind != TY_INT && arg->ty->kind != TY_CHAR)
         error_tok(arg->tok, "printf %%d requires a one-word integer");
-      max_output += arg->ty->kind == TY_CHAR ? 10 : 11;
+      Node *value = integer_operand(arg);
+      bool nonnegative = arg->ty->kind == TY_CHAR ||
+                         (value->kind == ND_NUM && value->val >= 0);
+      max_output += nonnegative ? 10 : 11;
       count++;
       arg = arg->next;
     } else {
