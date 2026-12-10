@@ -36,6 +36,7 @@ static bool need_limit;
 static bool need_tmpa;
 static bool need_tmpv;
 static bool need_tmpr;
+static bool need_tmpw;
 static char *last_store;
 static StringArray pending_labels;
 
@@ -115,6 +116,7 @@ static void emit(char *fmt, ...) {
   need_tmpa |= uses_symbol(line, "TMPA");
   need_tmpv |= uses_symbol(line, "TMPV");
   need_tmpr |= uses_symbol(line, "TMPR");
+  need_tmpw |= uses_symbol(line, "TMPW");
   bool attach = pending_labels.len && !strncmp(line, "        ", 8);
   int aliases = pending_labels.len - attach;
   for (int i = 0; i < aliases; i++)
@@ -221,7 +223,7 @@ static void name_object(Obj *v) {
     upper[i] = toupper((unsigned char)upper[i]);
   }
   char *reserved[] = {"START", "BOOT", "FAIL", "LIMIT", "MESSAGE", "MFRAME",
-                      "TMPA", "TMPV", "TMPR"};
+                      "TMPA", "TMPV", "TMPR", "TMPW"};
   for (int i = 0; i < sizeof(reserved) / sizeof(*reserved); i++)
     if (!strcmp(upper, reserved[i])) {
       free(upper);
@@ -894,6 +896,33 @@ static void wide_add(Node *node) {
   emit("        LDX TMPR");
 }
 
+static void wide_multiply(Node *node) {
+  wide_expr(node->lhs);
+  push();
+  emit("        STX TMPA");
+  emit("        LDA TMPA");
+  push();
+  wide_expr(node->rhs);
+  emit("        STA TMPA");
+  emit("        STX TMPV");
+  pop();
+  emit("        STA TMPR");
+  emit("        MUL TMPV");
+  push();
+  emit("        STX TMPW");
+  emit("        LDA 2,6");
+  emit("        MUL TMPV");
+  emit("        STX TMPV");
+  emit("        LDA TMPR");
+  emit("        MUL TMPA");
+  emit("        STX TMPA");
+  pop();
+  emit("        ADD TMPV");
+  emit("        ADD TMPA");
+  emit("        LDX TMPW");
+  emit("        INC6 1");
+}
+
 static void wide_expr(Node *node) {
   add_type(node);
   check_type(node->ty, node->tok);
@@ -942,6 +971,9 @@ static void wide_expr(Node *node) {
   case ND_ADD:
   case ND_SUB:
     wide_add(node);
+    return;
+  case ND_MUL:
+    wide_multiply(node);
     return;
   case ND_DIV:
   case ND_MOD:
@@ -1976,7 +2008,8 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
   int startup_words = needs_startup ? (direct_main ? 2 : 4) : 0;
   int image_words = code_words + startup_words + main_frame_words +
                     (!optimize || need_tmpa) + (!optimize || need_tmpv) +
-                    (!optimize || need_tmpr) + 14 * (!optimize || need_fail);
+                    (!optimize || need_tmpr) + need_tmpw +
+                    14 * (!optimize || need_fail);
   for (Constant *c = constants; c; c = c->next)
     image_words++;
   for (Obj *v = program; v; v = v->next) {
@@ -1998,6 +2031,8 @@ void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
     fprintf(out, "TMPV    CON 0\n");
   if (!optimize || need_tmpr)
     fprintf(out, "TMPR    CON 0\n");
+  if (need_tmpw)
+    fprintf(out, "TMPW    CON 0\n");
   if (!optimize || need_fail) {
     fprintf(out, "MESSAGE ALF MIX E\n        ALF RROR \n");
     fprintf(out, "        ORIG *+12\n");

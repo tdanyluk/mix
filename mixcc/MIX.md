@@ -78,7 +78,7 @@ globals through a separate `extern` declaration are not supported.
 
 Signed `long long` occupies two words (ten bytes) and has a 60-bit magnitude.
 Its current support is limited to scalar values, assignment, addition,
-subtraction, negation, widening from `int` or `char`, comparisons with scalar
+subtraction, multiplication, negation, widening from `int` or `char`, comparisons with scalar
 variables or integer constants, and
 division or remainder by a nonzero signed `int` or positive one-word constant.
 Other long-long operations, conversions back to `int`, and function parameters
