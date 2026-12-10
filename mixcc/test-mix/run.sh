@@ -252,6 +252,71 @@ for opt in default -O1; do
   fi
 done
 run io 'B MIX TEST'
+for opt in default -O1; do
+  for source in terminal-eof terminal-eof-repeat stdio-scan-eof; do
+    if [ "$opt" = default ]; then
+      ./mixcc "test-mix/$source.c" > "$tmp/test-program.mixal"
+    else
+      ./mixcc -O1 "test-mix/$source.c" > "$tmp/test-program.mixal"
+    fi
+    check_image
+    case "$source" in
+      terminal-eof)
+        for input in empty blank newline no-newline; do
+          case "$input" in
+            empty) printf '' ;;
+            blank) printf '\n' ;;
+            newline) printf 'A\n' ;;
+            no-newline) printf 'A' ;;
+          esac | "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
+          printf '0000000001\n' > "$tmp/test-expected"
+          if [ -s "$tmp/test-error" ] || ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+            echo "$source ($opt, $input): incorrect EOF handling" >&2
+            cat "$tmp/test-error" >&2
+            exit 1
+          fi
+        done
+        if [ "$(uname -s)" = Linux ]; then
+          if "$tmp/test-emulator" "$tmp/test-program.mixal" < . > "$tmp/test-output" 2> "$tmp/test-error"; then
+            echo "$source ($opt): input read error unexpectedly succeeded" >&2
+            exit 1
+          fi
+          if [ -s "$tmp/test-output" ] || ! grep -q 'Could not read line' "$tmp/test-error"; then
+            echo "$source ($opt): missing input read error" >&2
+            cat "$tmp/test-error" >&2
+            exit 1
+          fi
+        fi
+        ;;
+      terminal-eof-repeat)
+        for input in empty newline no-newline; do
+          if case "$input" in
+            empty) printf '' ;;
+            newline) printf 'A\n' ;;
+            no-newline) printf 'A' ;;
+          esac | "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"; then
+            echo "$source ($opt, $input): repeated EOF unexpectedly succeeded" >&2
+            exit 1
+          fi
+          if [ -s "$tmp/test-output" ] || ! grep -q 'Could not read line' "$tmp/test-error"; then
+            echo "$source ($opt, $input): missing EOF error" >&2
+            cat "$tmp/test-error" >&2
+            exit 1
+          fi
+        done
+        ;;
+      stdio-scan-eof)
+        "$tmp/test-emulator" "$tmp/test-program.mixal" < /dev/null > "$tmp/test-output" 2> "$tmp/test-error"
+        printf '0000000000 0000000007\n' > "$tmp/test-expected"
+        if [ -s "$tmp/test-error" ] || ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+          echo "$source ($opt): incorrect EOF handling" >&2
+          cat "$tmp/test-error" >&2
+          exit 1
+        fi
+        ;;
+    esac
+  done
+done
 run stdio-print '0000000012
 -0000000012
 ABCDE-0000000012
@@ -396,6 +461,9 @@ if ! awk '
   exit 1
 fi
 run euler-1-helper 0000233168 '' examples/euler-1-helper.c
+run io2 '0
+-123
+-42' '-0042' test-mix/io2.c
 ./mixcc -O1 examples/euler-1-helper.c > "$tmp/test-program.mixal"
 if ! grep -Eq '^SUM +ORIG \*\+1$' "$tmp/test-program.mixal" ||
    grep -Eq '^BOOT | (ENT6|DEC6|INC6|CMP6|LD6|ST6)( |$)|,6([(: ]|$)|^LIMIT ' "$tmp/test-program.mixal"; then

@@ -19,8 +19,8 @@ To compile and run any supported C program with `-O1`, use:
 ```
 
 The script builds the compiler and emulator if needed, passes standard input to
-the program, and removes its temporary MIXAL file after execution. Source paths
-are relative to the caller's current directory.
+the program, and saves the generated MIXAL as `mix-build/<source-name>.mixal`.
+Source paths are relative to the caller's current directory.
 
 The `mixcc` driver takes one C source file and writes MIXAL to standard
 output. Pass `-O1` before the source file to enable conservative optimizations;
@@ -40,6 +40,12 @@ operation, storing the ten decimal digits of the magnitude in two words.
 `num` converts two words back to an integer, using the first word's sign
 and each byte modulo 10; overflow prints `MIX ERROR` and halts.
 
+For terminal input (device 19), the bundled emulator supplies one
+space-filled block at end of input, whether or not the last line ends in a
+newline. Reading again after that block reports an error. This is an emulator
+convention, not a standard MIX EOF indicator: `in` cannot distinguish EOF
+from an actual blank line.
+
 `#include <stdio.h>` provides a compiler-lowered `printf` subset. Its format
 must be a literal of at most 70 characters containing MIX characters and `%d`;
 each integer is printed as ten zero-padded digits, with a leading minus when
@@ -55,8 +61,8 @@ Input whitespace is limited to MIX spaces.
 One terminal `IN` reads a line of at most 70 characters; unused input is
 discarded. Integers may have a leading `+` or `-`. The return value is the
 number of assignments completed, and an out-of-range integer prints
-`MIX ERROR` and halts. Input EOF follows the bundled emulator's error behavior
-rather than standard `scanf` EOF handling.
+`MIX ERROR` and halts. At EOF, the emulator's blank block causes zero
+assignments; this is not standard `scanf` EOF handling.
 
 For an optimized example with `12` hardcoded, run
 [square-constant.sh](square-constant.sh), which compiles and runs
@@ -86,6 +92,8 @@ run it with `./euler-7.sh`.
 The [Euler 1 helper version](examples/euler-1-helper.c) uses a `print_int`
 function built from `chr` and `out`; run it with `./euler-1-helper.sh`. Like
 `chr`, this helper prints the magnitude, without a minus sign.
+The [io2.inc](examples/io2.inc) helpers provide signed integer input and
+output; `print_int` omits leading zeroes.
 The [recursive factorial example](examples/factorial.c) prints 10!; run it
 with `./factorial.sh`.
 The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and

@@ -344,6 +344,7 @@ struct State {
   int64_t time = 0;
   std::vector<Word> mem = std::vector<Word>(4000);
   bool halt = false;
+  bool terminal_eof_delivered = false;
 };
 
 int get_m(const State& state, Word instr) {
@@ -541,9 +542,18 @@ void in(State& state, Word instr) {
   int max_size = num_words * 5;
 
   std::string input_str;
-  if (std::cin.eof())
+  if ((device == KTerminalField && state.terminal_eof_delivered) ||
+      (device != KTerminalField && std::cin.eof()))
     throw MixException("Could not read line.");
   std::getline(std::cin, input_str);
+  if (std::cin.bad() || std::ferror(stdin))
+    throw MixException("Could not read line.");
+  if (std::cin.fail()) {
+    if (!std::cin.eof())
+      throw MixException("Could not read line.");
+    if (device == KTerminalField)
+      state.terminal_eof_delivered = true;
+  }
   if ((int)input_str.size() > max_size) {
     std::cerr << "Warning: Truncating long line.\n";
     input_str = input_str.substr(0, max_size);
