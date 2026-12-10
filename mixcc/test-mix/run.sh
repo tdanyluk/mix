@@ -270,6 +270,17 @@ run square 'N=
 N**2=1073676289' 32767 examples/square.c
 run euler-1 0000233168 '' examples/euler-1.c
 run euler-1-helper 0000233168 '' examples/euler-1-helper.c
+./mixcc -O1 examples/euler-1-helper.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* [0-9]+: void print_int\(int value\) \{$/ { inside = 1; next }
+  /^\* [0-9]+: } \/\/ print_int$/ { inside = 0 }
+  inside && / CMP1 LIMIT$/ { checked = 1 }
+  inside && / CMP6 LIMIT$/ { redundant = 1 }
+  END { exit !(checked && !redundant) }
+' "$tmp/test-program.mixal"; then
+  echo "euler-1-helper: incorrect leaf frame checks" >&2
+  exit 1
+fi
 run euler-1-stdio 0000233168 '' examples/euler-1-stdio.c
 run euler-2 0004613732 '' examples/euler-2.c
 ./mixcc -O1 examples/euler-2.c > "$tmp/test-program.mixal"

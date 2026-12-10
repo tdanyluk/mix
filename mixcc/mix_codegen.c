@@ -2327,8 +2327,10 @@ static void function(Obj *fn) {
   emit("        ST5 0,6");
   emit("        ENT5 0,6");
   emit("        DEC6 %d", words + 1);
-  emit("        CMP6 LIMIT");
-  emit("        JLE FAIL");
+  if (!optimize) {
+    emit("        CMP6 LIMIT");
+    emit("        JLE FAIL");
+  }
   int i = 0;
   for (Obj *p = fn->params; p; p = p->next) {
     emit("        LDA %d,5", nparams + !leaf - i);
