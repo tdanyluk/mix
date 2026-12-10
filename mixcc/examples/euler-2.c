@@ -4,11 +4,12 @@ int buffer[14];
 
 int main(void) {
   int sum = 0;
-  int a = 0;
+  int a = 1;
   int b = 2;
   while (b <= 4000000) {
-    sum = sum + b;
-    int next = 4 * b + a;
+    if (b % 2 == 0)
+      sum = sum + b;
+    int next = a + b;
     a = b;
     b = next;
   }
