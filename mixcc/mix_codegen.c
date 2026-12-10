@@ -1263,6 +1263,25 @@ static void expr_discard(Node *node) {
   expr(node);
 }
 
+static Node *wide_comparison_operand(Node *node) {
+  while (node->kind == ND_CAST &&
+         (node->ty->kind == TY_LONG || node->ty->kind == TY_INT) &&
+         (node->lhs->ty->kind == TY_LONG || node->lhs->ty->kind == TY_INT)) {
+    check_type(node->ty, node->tok);
+    check_type(node->lhs->ty, node->lhs->tok);
+    node = node->lhs;
+  }
+  return node;
+}
+
+static bool wide_comparison_simple(Node *node) {
+  if (node->kind == ND_NEG)
+    return wide_comparison_operand(node->lhs)->kind == ND_NUM;
+  return node->kind == ND_NUM ||
+         (node->kind == ND_VAR && (node->ty->kind == TY_LONG ||
+                                   node->ty->kind == TY_INT));
+}
+
 static void branch_condition(Node *node, int target, bool when_true) {
   add_type(node);
   check_type(node->ty, node->tok);
@@ -1295,31 +1314,43 @@ static void branch_condition(Node *node, int target, bool when_true) {
   if (node->kind == ND_EQ || node->kind == ND_NE ||
       node->kind == ND_LT || node->kind == ND_LE) {
     if (node->lhs->ty->kind == TY_LONG) {
-      Node *rhs = node->rhs;
-      while (rhs->kind == ND_CAST) {
-        check_type(rhs->ty, rhs->tok);
-        rhs = rhs->lhs;
-      }
+      Node *rhs = wide_comparison_operand(node->rhs);
       Node *value = node->lhs;
       bool reversed = false;
-      if (rhs->kind != ND_NUM) {
-        Node *other = node->lhs;
-        while (other->kind == ND_CAST) {
-          check_type(other->ty, other->tok);
-          other = other->lhs;
-        }
-        if (other->kind == ND_NUM) {
+      if (!wide_comparison_simple(rhs)) {
+        Node *other = wide_comparison_operand(node->lhs);
+        if (other->kind == ND_NUM ||
+            (other->kind == ND_NEG &&
+             wide_comparison_operand(other->lhs)->kind == ND_NUM)) {
           rhs = other;
           value = node->rhs;
           reversed = true;
         }
       }
-      if (rhs->kind != ND_NUM || rhs->val < 0 || rhs->val > 1073741823LL)
-        error_tok(node->tok, "long long comparison requires a one-word constant");
+      if (!wide_comparison_simple(rhs))
+        error_tok(node->tok, "long long comparison operand is not supported on MIX");
+      char *high, *low;
+      long literal = 0;
+      bool is_literal = rhs->kind != ND_VAR;
+      if (is_literal) {
+        bool negative = rhs->kind == ND_NEG;
+        Node *number = negative ? wide_comparison_operand(rhs->lhs) : rhs;
+        literal = negative ? -number->val : number->val;
+        long magnitude = negative ? -literal : literal;
+        long high_value = magnitude >> 30;
+        long low_value = magnitude & 1073741823LL;
+        high = constant(negative ? -high_value : high_value);
+        low = constant(negative ? -low_value : low_value);
+      } else {
+        check_type(rhs->ty, rhs->tok);
+        high = rhs->ty->kind == TY_LONG ? object_operand(rhs->var, rhs->tok, 0) :
+                                          constant(0);
+        low = object_operand(rhs->var, rhs->tok, rhs->ty->kind == TY_LONG);
+      }
       Node *lhs = value;
       while (lhs->kind == ND_CAST && lhs->lhs->ty->kind == TY_LONG)
         lhs = lhs->lhs;
-      if ((node->kind == ND_EQ || node->kind == ND_NE) && rhs->val == 0 &&
+      if ((node->kind == ND_EQ || node->kind == ND_NE) && is_literal && literal == 0 &&
           lhs->kind == ND_MOD && wide_division(lhs, true)) {
         bool zero = (node->kind == ND_EQ) == when_true;
         emit("        %s L%d", zero ? "JXZ" : "JXNZ", target);
@@ -1335,18 +1366,18 @@ static void branch_condition(Node *node, int target, bool when_true) {
       bool unequal = (node->kind == ND_NE) == when_true;
       if (node->kind == ND_EQ || node->kind == ND_NE) {
         int skip = label();
-        emit("        CMPA %s", constant(0));
+        emit("        CMPA %s", high);
         emit("        JNE L%d", unequal ? target : skip);
-        emit("        CMPX %s", constant(rhs->val));
+        emit("        CMPX %s", low);
         emit("        %s L%d", jump, target);
         if (!unequal)
           emit("L%d     NOP", skip);
       } else {
         int skip = label();
-        emit("        CMPA %s", constant(0));
+        emit("        CMPA %s", high);
         emit("        JL L%d", when_true != reversed ? target : skip);
         emit("        JG L%d", when_true != reversed ? skip : target);
-        emit("        CMPX %s", constant(rhs->val));
+        emit("        CMPX %s", low);
         emit("        %s L%d", jump, target);
         emit("L%d     NOP", skip);
       }

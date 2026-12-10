@@ -213,6 +213,12 @@ run wide 0000000001
 run wide-zero 'MIX ERROR'
 run wide-zero-literal 'MIX ERROR'
 reject wide-unsupported 'long long operation is not supported'
+reject wide-compare-unsupported 'long long comparison operand is not supported'
+if ./mixcc -O1 test-mix/wide-compare-unsupported.c > "$tmp/test-output" 2> "$tmp/test-error" ||
+   ! grep -q 'long long comparison operand is not supported' "$tmp/test-error"; then
+  echo "wide-compare-unsupported: missing optimized diagnostic" >&2
+  exit 1
+fi
 reject unsupported 'only unsigned char is supported'
 reject bad-device 'device must be a constant'
 reject oversize 'do not fit in MIX memory'

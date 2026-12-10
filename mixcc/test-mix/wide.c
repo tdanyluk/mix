@@ -17,7 +17,9 @@ int main(void) {
       quotient % 10000 != 6833 || negative / 71 >= 0 ||
       negative % 71 != 0 || large_quotient / divisor != 1 ||
       large_quotient % divisor != 2 || maximum % divisor != 0 ||
-      small / negative_divisor != 3 || small % negative_divisor >= 0)
+      small / negative_divisor != 3 || small % negative_divisor != -2 ||
+      value != 600851475143LL || value >= maximum ||
+      small <= negative || small != -17LL || small >= negative_divisor)
     ok = 0;
   if (!small || !(-small) || !value || 0LL)
     ok = 0;
