@@ -61,7 +61,7 @@ run dynamic-char 0000000001
 run word-array 0000000001
 ./mixcc -O1 test-mix/word-array.c > "$tmp/test-program.mixal"
 if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
-   ! grep -Eq ' LDA VALUES,1$' "$tmp/test-program.mixal" ||
+   ! grep -Eq ' (LDA|ADD) VALUES,1$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' MOVE .*\(3\)$' "$tmp/test-program.mixal"; then
   echo "word-array: missing direct, indexed, or MOVE access" >&2
   exit 1
@@ -191,6 +191,11 @@ if ! awk '/ DIV C2$/ { getline; if ($1 == "JXNZ") found = 1 }
 fi
 run euler-3 0000006857 '' examples/euler-3.c
 run euler-3b 0000006857 '' examples/euler-3b.c
+./mixcc -O1 examples/euler-3b.c > "$tmp/test-program.mixal"
+if ! grep -q ' ADD NUMBER,1$' "$tmp/test-program.mixal"; then
+  echo "euler-3b: missing direct indexed arithmetic operand" >&2
+  exit 1
+fi
 run wide 0000000001
 run wide-zero 'MIX ERROR'
 run wide-zero-literal 'MIX ERROR'

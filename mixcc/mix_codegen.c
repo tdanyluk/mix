@@ -1111,6 +1111,33 @@ static void expr(Node *node) {
                    node->kind == ND_NE || node->kind == ND_LT ||
                    node->kind == ND_LE)) {
     Node *rhs = integer_operand(node->rhs);
+    Obj *array;
+    Node *index;
+    if (int_array_index(rhs, &array, &index) &&
+        ((index->kind == ND_NUM && index->val >= 0 &&
+          index->val < array->ty->array_len) || simple_int_index(index))) {
+      for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
+        check_type(operand->ty, operand->tok);
+      check_type(rhs->ty, rhs->tok);
+      expr(node->lhs);
+      char *operand = index->kind == ND_NUM ?
+                      object_operand(array, rhs->tok, index->val) :
+                      indexed_int_address(array, index, rhs->tok);
+      switch (node->kind) {
+      case ND_ADD: emit("        ADD %s", operand); break;
+      case ND_SUB: emit("        SUB %s", operand); break;
+      case ND_MUL:
+        emit("        MUL %s", operand);
+        emit("        SLAX 5");
+        break;
+      case ND_EQ: comparison("JE", operand); break;
+      case ND_NE: comparison("JNE", operand); break;
+      case ND_LT: comparison("JL", operand); break;
+      case ND_LE: comparison("JLE", operand); break;
+      default: unreachable();
+      }
+      return;
+    }
     if (rhs->kind == ND_NUM || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
       if (rhs->kind == ND_NUM &&
           (rhs->val < -1073741823LL || rhs->val > 1073741823LL))
