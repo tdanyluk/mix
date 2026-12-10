@@ -829,6 +829,71 @@ static bool wide_division(Node *node, bool remainder_in_x, bool save_quotient) {
   return true;
 }
 
+static void wide_add(Node *node) {
+  int carry = label(), negative_carry = label(), normalize = label();
+  int positive = label(), negative = label(), done = label();
+  wide_expr(node->lhs);
+  push();
+  emit("        STX TMPA");
+  emit("        LDA TMPA");
+  push();
+  wide_expr(node->rhs);
+  if (node->kind == ND_SUB) {
+    emit("        STA TMPA");
+    emit("        STX TMPV");
+    emit("        LDAN TMPA");
+    emit("        LDXN TMPV");
+  }
+  emit("        STA TMPA");
+  emit("        STX TMPV");
+  pop();
+  emit("        ADD TMPV");
+  emit("        STA TMPR");
+  emit("        JOV L%d", carry);
+  pop();
+  emit("        ADD TMPA");
+  emit("        STA TMPA");
+  emit("        JMP L%d", normalize);
+  emit("L%d     LDA 0,6", carry);
+  emit("        JAN L%d", negative_carry);
+  pop();
+  emit("        ADD TMPA");
+  emit("        INCA 1");
+  emit("        STA TMPA");
+  emit("        JMP L%d", normalize);
+  emit("L%d     INC6 1", negative_carry);
+  emit("        LDA 0,6");
+  emit("        ADD TMPA");
+  emit("        DECA 1");
+  emit("        STA TMPA");
+  emit("L%d     LDA TMPA", normalize);
+  emit("        JAP L%d", positive);
+  emit("        JAN L%d", negative);
+  emit("        LDA TMPR");
+  emit("        SRA 5");
+  emit("        STA TMPA");
+  emit("        JMP L%d", done);
+  emit("L%d     LDA TMPR", positive);
+  emit("        JANN L%d", done);
+  emit("        ADD %s", constant(1073741823));
+  emit("        INCA 1");
+  emit("        STA TMPR");
+  emit("        LDA TMPA");
+  emit("        DECA 1");
+  emit("        STA TMPA");
+  emit("        JMP L%d", done);
+  emit("L%d     LDA TMPR", negative);
+  emit("        JANP L%d", done);
+  emit("        SUB %s", constant(1073741823));
+  emit("        DECA 1");
+  emit("        STA TMPR");
+  emit("        LDA TMPA");
+  emit("        INCA 1");
+  emit("        STA TMPA");
+  emit("L%d     LDA TMPA", done);
+  emit("        LDX TMPR");
+}
+
 static void wide_expr(Node *node) {
   add_type(node);
   check_type(node->ty, node->tok);
@@ -873,6 +938,10 @@ static void wide_expr(Node *node) {
     emit("        STX TMPV");
     emit("        LDAN TMPA");
     emit("        LDXN TMPV");
+    return;
+  case ND_ADD:
+  case ND_SUB:
+    wide_add(node);
     return;
   case ND_DIV:
   case ND_MOD:
