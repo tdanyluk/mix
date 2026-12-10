@@ -209,6 +209,10 @@ if ! grep -q ' ADD NUMBER,1$' "$tmp/test-program.mixal"; then
   echo "euler-3b: missing direct indexed arithmetic operand" >&2
   exit 1
 fi
+if grep -Eq '^BOOT | (ENT6|DEC6|INC6|CMP6|LD6|ST6)( |$)|,6([(: ]|$)|^LIMIT ' "$tmp/test-program.mixal"; then
+  echo "euler-3b: unexpected stack setup or access" >&2
+  exit 1
+fi
 run wide 0000000001
 run wide-add 0000000001
 run wide-pair 0000000001
