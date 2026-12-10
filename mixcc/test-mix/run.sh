@@ -282,13 +282,11 @@ fi
 if ! awk '
   /^\* [0-9]+: void print_int\(int value\) \{$/ { inside = 1; next }
   /^\* [0-9]+: } \/\/ print_int$/ { inside = 0 }
-  inside && / CMP1 LIMIT$/ { checked = 1 }
-  inside && / CMP6 LIMIT$/ { redundant = 1 }
-  inside && / LDA 1,5$/ { direct = 1 }
-  inside && / STA -1,5$/ { copied = 1 }
-  END { exit !(checked && !redundant && direct && !copied) }
+  inside && / LDA 1,6$/ { direct = 1 }
+  inside && / (CMP[16]|ENT5|ST5|DEC6|INC6) / { frame = 1 }
+  END { exit !(direct && !frame) }
 ' "$tmp/test-program.mixal"; then
-  echo "euler-1-helper: incorrect leaf frame checks or parameter access" >&2
+  echo "euler-1-helper: expected frameless stack-relative parameter access" >&2
   exit 1
 fi
 run euler-1-stdio 0000233168 '' examples/euler-1-stdio.c

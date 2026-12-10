@@ -37,6 +37,7 @@ static int main_frame_words;
 static bool main_uses_stack;
 static bool main_referenced;
 static bool direct_main;
+static bool frameless_parameters;
 static char *last_source_line;
 static File *source_file;
 static char *source_position;
@@ -285,7 +286,7 @@ static char *object_operand(Obj *v, Token *tok, int word) {
     error_tok(tok, "initialized data and string literals are not supported");
   if (v->is_local) {
     if (!static_frame)
-      return format("%d,5", v->offset + word);
+      return format("%d,%d", v->offset + word, frameless_parameters ? 6 : 5);
     return word ? format("%s+%d", object_label(v), word) : object_label(v);
   }
   if (v->is_definition)
@@ -2274,6 +2275,54 @@ static bool direct_integer_parameter(Obj *fn, Obj *var) {
   return false;
 }
 
+static bool stack_free_scalar(Node *node) {
+  add_type(node);
+  node = integer_operand(node);
+  return (node->kind == ND_NUM || node->kind == ND_VAR) &&
+         node->ty->kind == TY_INT && !node->ty->is_unsigned;
+}
+
+static bool stack_free_buffer(Node *node) {
+  node = strip_address_casts(node);
+  if (node->kind == ND_VAR)
+    return !node->var->is_local && node->var->ty->kind == TY_ARRAY;
+  return node->kind == ND_ADDR && node->lhs->kind == ND_VAR &&
+         !node->lhs->var->is_local;
+}
+
+static bool stack_free_builtin(Node *node) {
+  if (node->kind != ND_FUNCALL || node->lhs->kind != ND_VAR ||
+      !node->lhs->var->is_function || node->lhs->var->is_definition)
+    return false;
+  char *name = node->lhs->var->name;
+  Node *a = node->args;
+  if (!a)
+    return false;
+  if (!strcmp(name, "chr"))
+    return a->next && !a->next->next && stack_free_scalar(a) &&
+           stack_free_buffer(a->next);
+  if (!strcmp(name, "in") || !strcmp(name, "out"))
+    return a->next && !a->next->next && stack_free_buffer(a) &&
+           stack_free_scalar(a->next) && integer_operand(a->next)->kind == ND_NUM;
+  if (!strcmp(name, "num"))
+    return !a->next && stack_free_buffer(a);
+  return false;
+}
+
+static bool stack_free_leaf_body(Node *node) {
+  if (node->kind == ND_BLOCK) {
+    for (Node *n = node->body; n; n = n->next)
+      if (!stack_free_leaf_body(n))
+        return false;
+    return true;
+  }
+  if (node->kind == ND_RETURN)
+    return !node->lhs || stack_free_scalar(node->lhs);
+  if (node->kind == ND_EXPR_STMT)
+    return node->lhs->kind == ND_NULL_EXPR || stack_free_builtin(node->lhs);
+  return false;
+}
+
 static void function(Obj *fn) {
   check_type(fn->ty->return_ty, fn->tok);
   if (fn->ty->is_variadic)
@@ -2305,6 +2354,7 @@ static void function(Obj *fn) {
   }
   if (static_frame)
     main_frame_words = words;
+  frameless_parameters = leaf && !words && nparams && stack_free_leaf_body(fn->body);
   return_label = label();
   last_source_line = NULL;
   source_comment_through(fn->tok, fn->body->block_open);
@@ -2325,12 +2375,13 @@ static void function(Obj *fn) {
   if (leaf) {
     emit("%s     STJ TMPA", object_label(fn));
     emit("        LD2 TMPA(0:2)");
-    if (!words && !nparams) {
+    if (!words && (!nparams || frameless_parameters)) {
       block_contents(fn->body);
       if (!optimize || !terminates(fn->body))
         emit("        ENTA 0");
       emit("L%d     JSJ 0,2", return_label);
       block_end_comment(fn->body, fn->name);
+      frameless_parameters = false;
       return;
     }
     emit("        ENT1 -%d,6", words + 1);

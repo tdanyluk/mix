@@ -92,6 +92,8 @@ functions retain the ordinary calling convention. A non-reentrant `main` can
 use static local storage even when it calls other functions; stack setup is
 retained for those calls. One-word integer parameters can use their incoming
 stack slots directly instead of being copied into a second slot.
+Simple leaf functions that cannot change the stack pointer can access integer
+parameters relative to it without a frame.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and
