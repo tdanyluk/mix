@@ -69,6 +69,9 @@ The first three Project Euler solutions can be built and run with
 printed as ten decimal digits. The third uses a two-word `long long` because
 its input exceeds a MIX integer.
 `./euler-3b.sh` runs the original version using base-10000 digits instead.
+The [Euler 1 helper version](examples/euler-1-helper.c) uses a `print_int`
+function built from `chr` and `out`; run it with `./euler-1-helper.sh`. Like
+`chr`, this helper prints the magnitude, without a minus sign.
 The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and
 [euler-1-stdio.c](examples/euler-1-stdio.c), runnable with
 `./square-stdio.sh` and `./euler-1-stdio.sh`. The square example accepts signed
