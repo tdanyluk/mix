@@ -1403,7 +1403,7 @@ static void wide_expr(Node *node) {
   error_tok(node->tok, "long long operation is not supported on MIX");
 }
 
-static bool indexed_compound_update(Node *node) {
+static bool constant_compound_update(Node *node) {
   if (node->kind != ND_COMMA)
     return false;
   add_type(node);
@@ -1424,11 +1424,19 @@ static bool indexed_compound_update(Node *node) {
   Node *step = integer_operand(value->rhs);
   if (old->kind != ND_DEREF || old->lhs->kind != ND_VAR ||
       old->lhs->var != save->lhs->var || step->kind != ND_NUM ||
-      step->val < 0 || step->val > 4095)
+      step->val < -4095 || step->val > 4095)
     return false;
+  Node *target = address->lhs;
+  if (target->kind == ND_VAR && target->ty->kind == TY_INT) {
+    char *operand = object_operand(target->var, node->tok, 0);
+    emit("        LDA %s", operand);
+    emit("        %s %ld", value->kind == ND_ADD ? "INCA" : "DECA", step->val);
+    emit("        STA %s", operand);
+    return true;
+  }
   Obj *array;
   Node *index;
-  if (!int_array_index(address->lhs, &array, &index) || !simple_int_index(index))
+  if (!int_array_index(target, &array, &index) || !simple_int_index(index))
     return false;
   char *operand = indexed_int_address(array, index, node->tok);
   emit("        LDA %s", operand);
@@ -1438,7 +1446,7 @@ static bool indexed_compound_update(Node *node) {
 }
 
 static void expr(Node *node) {
-  if (optimize && indexed_compound_update(node))
+  if (optimize && constant_compound_update(node))
     return;
   if (node->kind == ND_COMMA) {
     expr(node->lhs);
@@ -1762,8 +1770,16 @@ static void expr(Node *node) {
 }
 
 static void expr_discard(Node *node) {
-  if (indexed_compound_update(node))
+  if (constant_compound_update(node))
     return;
+  add_type(node);
+  Node *value = integer_operand(node);
+  if (value->kind == ND_ADD) {
+    Node *step = integer_operand(value->rhs);
+    if (step->kind == ND_NUM && (step->val == 1 || step->val == -1) &&
+        constant_compound_update(integer_operand(value->lhs)))
+      return;
+  }
   if (node->kind == ND_NULL_EXPR)
     return;
   if (node->kind == ND_COMMA) {
@@ -2313,8 +2329,12 @@ static void stmt(Node *node) {
     }
     scoped_stmt(node->then, equal(node->tok, "while") ? "while" : "for");
     emit("L%d     NOP", cont);
-    if (node->inc)
-      expr(node->inc);
+    if (node->inc) {
+      if (optimize)
+        expr_discard(node->inc);
+      else
+        expr(node->inc);
+    }
     emit("        JMP L%d", begin);
     emit("L%d     NOP", end);
     return;

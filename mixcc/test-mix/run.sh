@@ -114,6 +114,18 @@ run direct-builtins 0000000001
 run direct-char 0000000001
 run dynamic-char 0000000001
 run word-array 0000000001
+run postfix 0000000001
+./mixcc -O1 test-mix/postfix.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* [0-9]+: } \/\/ for$/ { loop = 1; next }
+  loop && /^\* [0-9]+:/ { found = 1; loop = 0 }
+  loop && / INCA 1$/ { increment = 1 }
+  loop && / (DIV|DECA) | INCA -1$/ { extra = 1 }
+  END { exit !(found && increment && !extra) }
+' "$tmp/test-program.mixal"; then
+  echo "postfix: loop update was not optimized" >&2
+  exit 1
+fi
 ./mixcc -O1 test-mix/word-array.c > "$tmp/test-program.mixal"
 if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' (LDA|ADD) VALUES,1$' "$tmp/test-program.mixal" ||

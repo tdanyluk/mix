@@ -96,6 +96,9 @@ The [io2.inc](examples/io2.inc) helpers provide signed integer input and
 output; `print_int` omits leading zeroes.
 The [recursive factorial example](examples/factorial.c) prints 10!; run it
 with `./factorial.sh`.
+The [AoC 2026 day 1 example](examples/aoc2026_1_std.c) uses `read_line` and
+`write_line` wrappers around MIX I/O, with `atoi`/`itoa` conversions using
+the `NUM` and `CHAR` builtins.
 The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and
 [euler-1-stdio.c](examples/euler-1-stdio.c), runnable with
 `./square-stdio.sh` and `./euler-1-stdio.sh`. The square example accepts signed
@@ -124,6 +127,7 @@ Void functions do not generate a zero return value when returning or falling
 through.
 Compound addition and subtraction by a small constant on an integer array
 element with a simple index use direct indexed word access.
+Discarded postfix integer updates avoid computing their old value.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and
