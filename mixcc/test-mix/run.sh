@@ -114,6 +114,19 @@ run direct-builtins 0000000001
 run direct-char 0000000001
 run dynamic-char 0000000001
 run word-array 0000000001
+run indexed-offset 0000000001
+./mixcc -O1 test-mix/indexed-offset.c > "$tmp/test-program.mixal"
+if ! awk '
+  /^\* [0-9]+: if \(values\[j \+ 1\] <= values\[j\]\)/ { inside = 1; next }
+  inside && /^\* [0-9]+:/ { found = 1; inside = 0 }
+  inside && / LDA VALUES\+1,1$/ { load = 1 }
+  inside && / CMPA VALUES,1$/ { compare = 1 }
+  inside && / DIV / { division = 1 }
+  END { exit !(found && load && compare && !division) }
+' "$tmp/test-program.mixal"; then
+  echo "indexed-offset: expected direct indexed comparison" >&2
+  exit 1
+fi
 run postfix 0000000001
 ./mixcc -O1 test-mix/postfix.c > "$tmp/test-program.mixal"
 if ! awk '

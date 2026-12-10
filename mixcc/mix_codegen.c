@@ -382,6 +382,23 @@ static bool simple_int_index(Node *index) {
          !index->ty->is_unsigned;
 }
 
+static bool int_index_parts(Obj *array, Node *index, Obj **variable, int *offset) {
+  index = integer_operand(index);
+  *offset = 0;
+  if (index->kind == ND_ADD) {
+    Node *step = integer_operand(index->rhs);
+    if (step->kind != ND_NUM || step->val < 0 ||
+        step->val >= array->ty->array_len)
+      return false;
+    *offset = step->val;
+    index = integer_operand(index->lhs);
+  }
+  if (!simple_int_index(index))
+    return false;
+  *variable = index->var;
+  return true;
+}
+
 static bool simple_int_value(Node *node) {
   if (node->kind == ND_CAST && node->ty->kind == TY_INT &&
       node->lhs->ty->kind == TY_INT)
@@ -391,8 +408,10 @@ static bool simple_int_value(Node *node) {
   if (node->kind == ND_DEREF) {
     Obj *array;
     Node *index;
+    Obj *variable;
+    int offset;
     return int_array_index(node, &array, &index) &&
-           (simple_int_index(index) ||
+           (int_index_parts(array, index, &variable, &offset) ||
             (index->kind == ND_NUM && index->val >= 0 &&
              index->val < array->ty->array_len));
   }
@@ -651,8 +670,12 @@ static char *indexed_char_address(Obj *array, Node *index, Token *tok) {
 }
 
 static char *indexed_int_address(Obj *array, Node *index, Token *tok) {
-  emit("        LD1 %s", object_operand(index->var, index->tok, 0));
-  char *base = object_operand(array, tok, 0);
+  Obj *variable;
+  int offset;
+  if (!int_index_parts(array, index, &variable, &offset))
+    unreachable();
+  emit("        LD1 %s", object_operand(variable, index->tok, 0));
+  char *base = object_operand(array, tok, offset);
   if (array->is_local && !array->mix_static_local) {
     emit("        INC1 %s", base);
     return "0,1";
@@ -1498,7 +1521,9 @@ static void expr(Node *node) {
           emit("        LDA %s", object_operand(array, node->tok, index->val));
           return;
         }
-        if (simple_int_index(index)) {
+        Obj *variable;
+        int offset;
+        if (int_index_parts(array, index, &variable, &offset)) {
           emit("        LDA %s", indexed_int_address(array, index, node->tok));
           return;
         }
@@ -1543,7 +1568,10 @@ static void expr(Node *node) {
           emit("        STA %s", object_operand(array, node->tok, index->val));
           return;
         }
-        if (simple_int_index(index) && simple_int_value(node->rhs)) {
+        Obj *variable;
+        int offset;
+        if (int_index_parts(array, index, &variable, &offset) &&
+            simple_int_value(node->rhs)) {
           expr(node->rhs);
           emit("        STA %s", indexed_int_address(array, index, node->tok));
           return;
@@ -1675,9 +1703,12 @@ static void expr(Node *node) {
     Node *rhs = integer_operand(node->rhs);
     Obj *array;
     Node *index;
+    Obj *variable;
+    int offset;
     if (int_array_index(rhs, &array, &index) &&
         ((index->kind == ND_NUM && index->val >= 0 &&
-          index->val < array->ty->array_len) || simple_int_index(index))) {
+          index->val < array->ty->array_len) ||
+         int_index_parts(array, index, &variable, &offset))) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(rhs->ty, rhs->tok);
@@ -1969,6 +2000,25 @@ static void branch_condition(Node *node, int target, bool when_true) {
         emit("        %s L%d", zero ? "JXZ" : "JXNZ", target);
         return;
       }
+    }
+    Obj *array;
+    Obj *variable;
+    Node *index;
+    int offset;
+    if (int_array_index(rhs, &array, &index) &&
+        int_index_parts(array, index, &variable, &offset)) {
+      for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
+        check_type(operand->ty, operand->tok);
+      check_type(rhs->ty, rhs->tok);
+      expr(node->lhs);
+      char *operand = indexed_int_address(array, index, rhs->tok);
+      char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
+                   node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
+                   node->kind == ND_LT ? (when_true ? "JL" : "JGE") :
+                                         (when_true ? "JLE" : "JG");
+      emit("        CMPA %s", operand);
+      emit("        %s L%d", jump, target);
+      return;
     }
     if (rhs->kind == ND_NUM || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
