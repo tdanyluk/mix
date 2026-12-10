@@ -26,10 +26,16 @@ int main(void) {
   values[1] = 4;
   index = 1;
   values[index] = values[0] + values[index];
+  int updated = (values[index] += 2);
+  values[index] -= 2;
+  int before = index;
+  values[index++] += 3;
+  int single_evaluation = index == before + 1 && values[1] == 10;
+  values[1] -= 3;
   index = 0;
   values[index] = change_index();
   chr(values[0] == 7 && values[1] == 7 &&
-      index == 2 && local_arrays(), result);
+      index == 2 && updated == 9 && single_evaluation && local_arrays(), result);
   out(result, 19);
   return 0;
 }

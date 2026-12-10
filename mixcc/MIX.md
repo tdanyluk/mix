@@ -122,6 +122,8 @@ parameters relative to it without a frame. A stack-free leaf with exactly one
 integer parameter and no other locals receives its argument in the accumulator.
 Void functions do not generate a zero return value when returning or falling
 through.
+Compound addition and subtraction by a small constant on an integer array
+element with a simple index use direct indexed word access.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and

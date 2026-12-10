@@ -117,9 +117,20 @@ run word-array 0000000001
 ./mixcc -O1 test-mix/word-array.c > "$tmp/test-program.mixal"
 if ! grep -Eq ' LDA VALUES\+1$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' (LDA|ADD) VALUES,1$' "$tmp/test-program.mixal" ||
+   ! grep -Eq ' STA VALUES,1$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' MOVE .*\(3\)$' "$tmp/test-program.mixal" ||
    ! grep -Eq '^\* [0-9]+: } // for$' "$tmp/test-program.mixal"; then
   echo "word-array: missing direct, indexed, or MOVE access" >&2
+  exit 1
+fi
+if ! awk '
+  /^\* [0-9]+: int updated = / { inside = 1; next }
+  /^\* [0-9]+: values\[index\] -= 2;/ { inside = 0; found = 1 }
+  inside && / DIV / { division = 1 }
+  inside && / STA VALUES,1$/ { store = 1 }
+  END { exit !(found && store && !division) }
+' "$tmp/test-program.mixal"; then
+  echo "word-array: indexed compound update was not optimized" >&2
   exit 1
 fi
 run div-operands 0000000001

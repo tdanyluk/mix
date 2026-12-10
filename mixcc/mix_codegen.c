@@ -1403,7 +1403,43 @@ static void wide_expr(Node *node) {
   error_tok(node->tok, "long long operation is not supported on MIX");
 }
 
+static bool indexed_compound_update(Node *node) {
+  if (node->kind != ND_COMMA)
+    return false;
+  add_type(node);
+  Node *save = node->lhs, *assign = node->rhs;
+  if (save->kind != ND_ASSIGN || save->lhs->kind != ND_VAR ||
+      assign->kind != ND_ASSIGN)
+    return false;
+  Node *address = strip_address_casts(save->rhs);
+  if (address->kind != ND_ADDR)
+    return false;
+  Node *dest = assign->lhs;
+  Node *value = integer_operand(assign->rhs);
+  if (dest->kind != ND_DEREF || dest->ty->kind != TY_INT ||
+      dest->lhs->kind != ND_VAR || dest->lhs->var != save->lhs->var ||
+      (value->kind != ND_ADD && value->kind != ND_SUB))
+    return false;
+  Node *old = integer_operand(value->lhs);
+  Node *step = integer_operand(value->rhs);
+  if (old->kind != ND_DEREF || old->lhs->kind != ND_VAR ||
+      old->lhs->var != save->lhs->var || step->kind != ND_NUM ||
+      step->val < 0 || step->val > 4095)
+    return false;
+  Obj *array;
+  Node *index;
+  if (!int_array_index(address->lhs, &array, &index) || !simple_int_index(index))
+    return false;
+  char *operand = indexed_int_address(array, index, node->tok);
+  emit("        LDA %s", operand);
+  emit("        %s %ld", value->kind == ND_ADD ? "INCA" : "DECA", step->val);
+  emit("        STA %s", operand);
+  return true;
+}
+
 static void expr(Node *node) {
+  if (optimize && indexed_compound_update(node))
+    return;
   if (node->kind == ND_COMMA) {
     expr(node->lhs);
     expr(node->rhs);
@@ -1726,6 +1762,8 @@ static void expr(Node *node) {
 }
 
 static void expr_discard(Node *node) {
+  if (indexed_compound_update(node))
+    return;
   if (node->kind == ND_NULL_EXPR)
     return;
   if (node->kind == ND_COMMA) {
