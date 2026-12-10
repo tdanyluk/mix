@@ -133,6 +133,7 @@ struct Obj {
   int align;     // alignment
 #ifdef MIX_TARGET
   bool mix_static_local;
+  bool mix_dead_unroll_index;
 #endif
 
   // Local variable

@@ -138,6 +138,8 @@ Eligible two-iteration loops with constant bounds are unrolled, specializing
 array accesses by their loop index. Loops with calls, indirect accesses, or
 control transfers retain their normal form. If unrolling would make the
 program image too large, the compiler retries without unrolling.
+An unrolled loop's local index does not require storage or updates when it
+cannot be referenced outside the loop.
 
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and

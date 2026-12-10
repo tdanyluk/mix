@@ -129,6 +129,12 @@ fi
 run word-array 0000000001
 run indexed-offset 0000000001
 run small-loop 0000000001
+run dead-loop-index 0000000001
+./mixcc -O1 test-mix/dead-loop-index.c > "$tmp/test-program.mixal"
+if grep -Eq '^I +ORIG | (LDA|STA) I$' "$tmp/test-program.mixal"; then
+  echo "dead-loop-index: unused unrolled index was retained" >&2
+  exit 1
+fi
 ./mixcc -O1 test-mix/small-loop.c > "$tmp/test-program.mixal"
 if [ "$(grep -c 'if (values\[j + 1\] > values\[j\])' "$tmp/test-program.mixal")" -ne 2 ] ||
    ! grep -Eq ' CMPA VALUES\+2$' "$tmp/test-program.mixal" ||

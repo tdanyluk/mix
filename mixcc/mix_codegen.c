@@ -29,6 +29,7 @@ static FormatData *format_data;
 static int next_id;
 static int return_label;
 static Obj *program;
+static Obj *current_function;
 static HashMap labels;
 static int code_words;
 static bool optimize;
@@ -2226,6 +2227,27 @@ static bool small_loop_condition(Node *cond, Obj *index, long value, bool *resul
   return true;
 }
 
+static bool uses_outside_loop(Node *node, Node *loop, Obj *index) {
+  for (; node; node = node->next) {
+    if (node == loop)
+      continue;
+    if ((node->kind == ND_VAR || node->kind == ND_MEMZERO ||
+         node->kind == ND_VLA_PTR) && node->var == index)
+      return true;
+    if (uses_outside_loop(node->lhs, loop, index) ||
+        uses_outside_loop(node->rhs, loop, index) ||
+        uses_outside_loop(node->cond, loop, index) ||
+        uses_outside_loop(node->then, loop, index) ||
+        uses_outside_loop(node->els, loop, index) ||
+        uses_outside_loop(node->init, loop, index) ||
+        uses_outside_loop(node->inc, loop, index) ||
+        uses_outside_loop(node->body, loop, index) ||
+        uses_outside_loop(node->args, loop, index))
+      return true;
+  }
+  return false;
+}
+
 static bool unroll_small_loop(Node *node) {
   Node *init = copy_loop_init(node->init);
   if (!allow_unroll || unroll_index || !init || init->kind != ND_ASSIGN ||
@@ -2268,15 +2290,22 @@ static bool unroll_small_loop(Node *node) {
   if (!specialized || !small_loop_condition(node->cond, index, value, &condition) || condition)
     return false;
   did_unroll = true;
-  stmt(node->init);
+  bool dead_index = index->is_local &&
+                    !uses_outside_loop(current_function->body, node, index);
+  if (dead_index)
+    index->mix_dead_unroll_index = true;
+  else
+    stmt(node->init);
   for (int i = 0; i < 2; i++) {
     unroll_index = index;
     unroll_value = initial->val + i * step;
     scoped_stmt(node->then, "for");
     unroll_index = NULL;
   }
-  load_constant(value);
-  emit("        STA %s", object_operand(index, node->tok, 0));
+  if (!dead_index) {
+    load_constant(value);
+    emit("        STA %s", object_operand(index, node->tok, 0));
+  }
   return true;
 }
 
@@ -2687,6 +2716,7 @@ static bool register_parameter(Obj *fn) {
 }
 
 static void function(Obj *fn) {
+  current_function = fn;
   check_type(fn->ty->return_ty, fn->tok);
   if (fn->ty->is_variadic)
     error_tok(fn->tok, "variadic functions are not supported");
@@ -2700,6 +2730,7 @@ static void function(Obj *fn) {
   bool static_leaf = leaf && local_words > 0 && local_words <= 4;
   int words = 0, nparams = 0;
   for (Obj *v = fn->locals; v; v = v->next) {
+    v->mix_dead_unroll_index = false;
     if (v == fn->alloca_bottom)
       continue;
     check_type(v->ty, v->tok ? v->tok : fn->tok);
@@ -2973,7 +3004,8 @@ static void scan_helpers(void) {
 }
 
 static bool used_static_local(Obj *var, char *body) {
-  return !optimize || var->name[0] || uses_symbol(body, object_label(var));
+  return !optimize || (var->name[0] && !var->mix_dead_unroll_index) ||
+         uses_symbol(body, object_label(var));
 }
 
 static void reset_codegen(void) {
@@ -2983,6 +3015,7 @@ static void reset_codegen(void) {
   format_data = NULL;
   next_id = return_label = code_words = static_local_words = 0;
   program = NULL;
+  current_function = NULL;
   labels = (HashMap){0};
   optimize = static_frame = main_uses_stack = main_referenced = false;
   direct_main = frameless_parameters = void_return = false;

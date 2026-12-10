@@ -18,7 +18,13 @@ int main(void) {
   int product = (value *= 2);
   value += value;
   value += next();
-  chr(value == 163 && product == 80 && calls == 1, result);
+  int factor = -2;
+  int negative = 7;
+  negative *= factor;
+  negative -= digits[0] - '0';
+  int difference = (negative -= factor);
+  chr(value == 163 && product == 80 && calls == 1 &&
+      negative == -17 && difference == -17, result);
   out(result, 19);
   return 0;
 }
