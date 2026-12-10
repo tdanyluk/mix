@@ -190,6 +190,7 @@ if ! awk '/ DIV C2$/ { getline; if ($1 == "JXNZ") found = 1 }
   exit 1
 fi
 run euler-3 0000006857 '' examples/euler-3.c
+run euler-3b 0000006857 '' examples/euler-3b.c
 run wide 0000000001
 run wide-zero 'MIX ERROR'
 run wide-zero-literal 'MIX ERROR'
