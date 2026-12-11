@@ -1,18 +1,15 @@
-#define __STDC_WANT_LIB_EXT1__ 1
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
-
-char *gets_s(char *buffer, size_t size);
 
 int freq[1000];
 int nums[3];
 int freqs[3];
-char buffer[70];
+char buffer[72];
 
 int main(void) {
-  while (gets_s(buffer, sizeof(buffer)) != NULL) {
-    int n = atoi(buffer);
+  while (fgets(buffer, sizeof buffer, stdin) != NULL) {
+    int n = 0;
+    for (char *p = buffer; *p >= '0' && *p <= '9'; p++)
+      n = n * 10 + (*p - '0');
     freq[n] += 1;
   }
 
@@ -33,6 +30,6 @@ int main(void) {
     }
   }
 
-  printf("%010u\n", (unsigned)(nums[0] * nums[1] * nums[2]));
+  printf("%d\n", nums[0] * nums[1] * nums[2]);
   return 0;
 }

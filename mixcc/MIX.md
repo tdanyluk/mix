@@ -106,9 +106,9 @@ The [io2.inc.c](examples/io2.inc.c) helpers provide signed integer input and
 output; `print_int` omits leading zeroes.
 The [recursive factorial example](examples/factorial.c) prints 10!; run it
 with `./factorial.sh`.
-The [host-C AoC 2026 day 1 example](examples/aoc2026_1_std.c) uses `printf`,
-`atoi`, and a declaration of `gets_s`; it requires a C runtime that provides
-`gets_s` and is not supported by the MIX compiler.
+The [AoC 2026 day 1 example](examples/aoc2026_1_std.c) can be compiled with
+standard C or run on MIX with
+`./run.sh examples/aoc2026_1_std.c < examples/aoc2026_1.in`.
 The [AoC 2026 day 3b bsearch example](examples/aoc2026_3b_bsearch.c) can be
 run with `./run.sh examples/aoc2026_3b_bsearch.c < examples/aoc2026_3.in`.
 [euler-1-stdio.c](examples/euler-1-stdio.c) runs with `./euler-1-stdio.sh`.

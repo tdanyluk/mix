@@ -467,6 +467,12 @@ for opt in default -O1 -O2; do
     exit 1
   fi
 done
+run aoc2026_1_std 20 '001
+001
+001
+002
+002
+010' examples/aoc2026_1_std.c
 run aoc2026_2 E rx examples/aoc2026_2.c 10 1
 for opt in -O1 -O2; do
   ./mixcc "$opt" examples/aoc2026_3b_bsearch.c > "$tmp/test-program.mixal"
