@@ -1,4 +1,4 @@
-unsigned int value;
+unsigned long long value;
 
 int main(void) {
   return 0;

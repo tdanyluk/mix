@@ -408,7 +408,7 @@ static bool convert_pp_int(Token *tok) {
   Type *ty;
 #ifdef MIX_TARGET
   if (u)
-    ty = ty_ulong;
+    ty = !l && val <= 1073741823LL ? ty_uint : ty_ulong;
   else
     ty = l || val > 1073741823LL ? ty_long : ty_int;
 #else

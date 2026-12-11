@@ -55,7 +55,7 @@ if TMPDIR="$tmp" "$dir/run.sh" "$dir/test-mix/unsupported.c" > "$tmp/output" 2> 
   exit 1
 fi
 test ! -s "$tmp/output"
-grep -q 'only unsigned char is supported' "$tmp/error"
+grep -q 'type is not supported by the MIX target' "$tmp/error"
 no_temporary_mixal
 
 if TMPDIR="$tmp" "$dir/run.sh" "$dir/test-mix/stack.c" > "$tmp/output" 2> "$tmp/error"; then

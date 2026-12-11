@@ -199,15 +199,14 @@ static void check_type(Type *ty, Token *tok) {
   case TY_VOID:
   case TY_BOOL:
   case TY_CHAR:
-    return;
+  case TY_FUNC:
   case TY_INT:
+    return;
   case TY_LONG:
     if (!ty->is_unsigned)
       return;
     break;
   case TY_PTR:
-    if (ty->base->kind == TY_FUNC)
-      break;
     check_type(ty->base, tok);
     return;
   case TY_ARRAY:
@@ -389,7 +388,8 @@ static bool direct_byte(Node *node, char **operand, int *field) {
 
 static Node *integer_operand(Node *node) {
   while (node->kind == ND_CAST && node->ty->kind == TY_INT &&
-         node->lhs->ty->kind == TY_INT)
+         node->lhs->ty->kind == TY_INT &&
+         node->ty->is_unsigned == node->lhs->ty->is_unsigned)
     node = node->lhs;
   return node;
 }
@@ -553,6 +553,8 @@ static void zero_object(Node *node) {
 static bool has_call(Node *node, Obj *target) {
   if (!node)
     return false;
+  if (target && node->kind == ND_VAR && node->var == target)
+    return true;
   if (node->kind == ND_FUNCALL) {
     if (!target && (node->lhs->kind != ND_VAR || !node->lhs->var->is_function))
       return true;
@@ -578,6 +580,37 @@ static bool has_call(Node *node, Obj *target) {
 
 static bool has_user_call(Node *node) {
   return has_call(node, NULL);
+}
+
+static bool uses_function_address(Node *node, Obj *target) {
+  if (!node)
+    return false;
+  if (node->kind == ND_VAR && node->var == target)
+    return true;
+  bool direct = node->kind == ND_FUNCALL && node->lhs->kind == ND_VAR &&
+                node->lhs->var == target;
+  return uses_function_address(node->next, target) ||
+         (!direct && uses_function_address(node->lhs, target)) ||
+         uses_function_address(node->rhs, target) ||
+         uses_function_address(node->cond, target) ||
+         uses_function_address(node->then, target) ||
+         uses_function_address(node->els, target) ||
+         uses_function_address(node->init, target) ||
+         uses_function_address(node->inc, target) ||
+         uses_function_address(node->body, target) ||
+         uses_function_address(node->args, target) ||
+         uses_function_address(node->cas_addr, target) ||
+         uses_function_address(node->cas_old, target) ||
+         uses_function_address(node->cas_new, target) ||
+         uses_function_address(node->atomic_expr, target);
+}
+
+static bool function_address_taken(Obj *target) {
+  for (Obj *fn = program; fn; fn = fn->next)
+    if (fn->is_function && fn->is_definition &&
+        uses_function_address(fn->body, target))
+      return true;
+  return false;
 }
 
 static char *source_line_start(Token *tok) {
@@ -623,7 +656,7 @@ static void variable_declarator(FILE *out, Type *ty, char *name) {
     char *declarator;
     if (ty->kind == TY_ARRAY)
       declarator = format("%s[%d]", name, ty->array_len);
-    else if (ty->base->kind == TY_ARRAY)
+    else if (ty->base->kind == TY_ARRAY || ty->base->kind == TY_FUNC)
       declarator = format("(*%s)", name);
     else
       declarator = format("*%s", name);
@@ -632,6 +665,29 @@ static void variable_declarator(FILE *out, Type *ty, char *name) {
     return;
   }
   switch (ty->kind) {
+  case TY_FUNC: {
+    char *params = NULL;
+    size_t len = 0;
+    FILE *stream = open_memstream(&params, &len);
+    if (!stream)
+      error("allocating function declaration failed: %s", strerror(errno));
+    if (!ty->params && !ty->is_variadic)
+      fprintf(stream, "void");
+    for (Type *p = ty->params; p; p = p->next) {
+      if (p != ty->params)
+        fprintf(stream, ", ");
+      variable_declarator(stream, p, "");
+    }
+    if (ty->is_variadic)
+      fprintf(stream, "%s...", ty->params ? ", " : "");
+    if (fclose(stream))
+      error("writing function declaration failed: %s", strerror(errno));
+    char *declarator = format("%s(%s)", name, params);
+    variable_declarator(out, ty->return_ty, declarator);
+    free(declarator);
+    free(params);
+    return;
+  }
   case TY_VOID:
     fprintf(out, "void %s", name);
     return;
@@ -644,7 +700,7 @@ static void variable_declarator(FILE *out, Type *ty, char *name) {
     fprintf(out, "%s %s", ty == ty_uchar ? "unsigned char" : "char", name);
     return;
   case TY_INT:
-    fprintf(out, "int %s", name);
+    fprintf(out, "%sint %s", ty->is_unsigned ? "unsigned " : "", name);
     return;
   case TY_LONG:
     fprintf(out, "long long %s", name);
@@ -773,15 +829,30 @@ static void narrow_char(void) {
   emit("L%d     NOP", done);
 }
 
+static void normalize_unsigned(void) {
+  int done = label();
+  emit("        JANN L%d", done);
+  emit("        ADD %s", constant(1073741823));
+  emit("        INCA 1");
+  emit("L%d     NOP", done);
+}
+
+static void clear_overflow(void) {
+  int done = label();
+  emit("        JOV L%d", done);
+  emit("L%d     NOP", done);
+}
+
 static void address(Node *node) {
   switch (node->kind) {
   case ND_VAR:
-    if (node->var->is_function)
-      error_tok(node->tok, "function pointers are not supported");
+    if (node->var->is_function && !node->var->is_definition)
+      error_tok(node->tok, "function %s has no definition", node->var->name);
     check_type(node->var->ty, node->tok);
     if (!node->var->is_local && node->var->init_data)
       error_tok(node->tok, "initialized data and string literals are not supported");
-    emit("        ENT1 %s", object_operand(node->var, node->tok, 0));
+    emit("        ENT1 %s", node->var->is_function ?
+         object_label(node->var) : object_operand(node->var, node->tok, 0));
     emit("        ST1 TMPA");
     emit("        LDA TMPA");
     emit("        MUL %s", constant(5));
@@ -802,7 +873,7 @@ static void address(Node *node) {
 
 static void load(Type *ty, Token *tok) {
   check_type(ty, tok);
-  if (ty->kind == TY_ARRAY)
+  if (ty->kind == TY_ARRAY || ty->kind == TY_FUNC)
     return;
   if (byte_type(ty)) {
     int id = label();
@@ -1136,8 +1207,27 @@ static void scan_call(Node *node, bool discard_result) {
 }
 
 static void call(Node *node, bool discard_result) {
-  if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function)
-    error_tok(node->tok, "indirect calls are not supported on MIX");
+  if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function) {
+    expr(node->lhs);
+    push();
+    int n = 0;
+    for (Node *arg = node->args; arg; arg = arg->next) {
+      expr(arg);
+      push();
+      n++;
+      if (arg->ty->kind == TY_LONG) {
+        emit("        STX TMPA");
+        emit("        LDA TMPA");
+        push();
+        n++;
+      }
+    }
+    emit("        LDA %d,6", n + 1);
+    byte_address_to_word(true);
+    emit("        JMP 0,1");
+    emit("        INC6 %d", n + 1);
+    return;
+  }
   Obj *fn = node->lhs->var;
   Node *a = node->args;
   if (!strcmp(fn->name, "exit")) {
@@ -1529,6 +1619,7 @@ static bool compound_parts(Node *node, Node **target, NodeKind *operation, Node 
   Node *dest = assign->lhs;
   Node *value = integer_operand(assign->rhs);
   if (dest->kind != ND_DEREF || dest->ty->kind != TY_INT ||
+      dest->ty->is_unsigned ||
       dest->lhs->kind != ND_VAR || dest->lhs->var != save->lhs->var ||
       (value->kind != ND_ADD && value->kind != ND_SUB && value->kind != ND_MUL))
     return false;
@@ -1803,6 +1894,9 @@ static void expr(Node *node) {
     expr(node->lhs);
     if (node->ty->kind == TY_CHAR && (!optimize || !fits_char(node->lhs)))
       narrow_char();
+    if (node->ty->kind == TY_INT && node->ty->is_unsigned &&
+        !(node->lhs->ty->kind == TY_INT && node->lhs->ty->is_unsigned))
+      normalize_unsigned();
     return;
   case ND_NEG:
     if (optimize) {
@@ -1815,6 +1909,8 @@ static void expr(Node *node) {
     expr(node->lhs);
     emit("        STA TMPV");
     emit("        LDAN TMPV");
+    if (node->ty->kind == TY_INT && node->ty->is_unsigned)
+      normalize_unsigned();
     return;
   case ND_NOT: {
     int yes = label(), end = label();
@@ -1883,7 +1979,8 @@ static void expr(Node *node) {
   }
   if (optimize && direct_division(node, false))
     return;
-  if (optimize && (node->kind == ND_ADD || node->kind == ND_SUB ||
+  if (optimize && !(node->ty->kind == TY_INT && node->ty->is_unsigned) &&
+      (node->kind == ND_ADD || node->kind == ND_SUB ||
                    node->kind == ND_MUL || node->kind == ND_EQ ||
                    node->kind == ND_NE || node->kind == ND_LT ||
                    node->kind == ND_LE)) {
@@ -1955,8 +2052,16 @@ static void expr(Node *node) {
   emit("        STA TMPV");
   pop();
   switch (node->kind) {
-  case ND_ADD: emit("        ADD TMPV"); break;
-  case ND_SUB: emit("        SUB TMPV"); break;
+  case ND_ADD:
+    emit("        ADD TMPV");
+    if (node->ty->kind == TY_INT && node->ty->is_unsigned)
+      clear_overflow();
+    break;
+  case ND_SUB:
+    emit("        SUB TMPV");
+    if (node->ty->kind == TY_INT && node->ty->is_unsigned)
+      normalize_unsigned();
+    break;
   case ND_MUL:
     emit("        MUL TMPV");
     emit("        STX TMPV");
@@ -2058,7 +2163,9 @@ static Node *wide_comparison_operand(Node *node) {
   while (node->kind == ND_CAST &&
          (node->ty->kind == TY_LONG || node->ty->kind == TY_INT) &&
          (node->lhs->ty->kind == TY_LONG || node->lhs->ty->kind == TY_INT ||
-          node->lhs->ty->kind == TY_BOOL)) {
+          node->lhs->ty->kind == TY_BOOL) &&
+         !(node->ty->kind == TY_INT && node->lhs->ty->kind == TY_INT &&
+           node->ty->is_unsigned != node->lhs->ty->is_unsigned)) {
     check_type(node->ty, node->tok);
     check_type(node->lhs->ty, node->lhs->tok);
     node = node->lhs;
@@ -2948,7 +3055,8 @@ static bool stack_free_leaf_body(Node *node) {
 static bool register_parameter(Obj *fn) {
   if (!optimize || !fn->is_definition || !fn->params || fn->params->next ||
       fn->params->ty->kind != TY_INT || fn->params->ty->is_unsigned ||
-      has_user_call(fn->body) || !stack_free_leaf_body(fn->body))
+      has_user_call(fn->body) || !stack_free_leaf_body(fn->body) ||
+      function_address_taken(fn))
     return false;
   for (Obj *v = fn->locals; v; v = v->next)
     if (v != fn->params && v != fn->alloca_bottom)
@@ -3293,7 +3401,8 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   if (!main_fn || main_fn->params)
     error("MIX program requires main(void)");
   for (Obj *fn = program; fn; fn = fn->next)
-    if (fn->is_function && fn->is_definition && has_call(fn->body, main_fn))
+    if (fn->is_function && fn->is_definition && fn->is_live &&
+        has_call(fn->body, main_fn))
       main_referenced = true;
   direct_main = optimize && (!has_user_call(main_fn->body) || !main_referenced);
 
@@ -3303,7 +3412,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   if (!code)
     error("open_memstream: %s", strerror(errno));
   for (Obj *fn = program; fn; fn = fn->next)
-    if (fn->is_function && fn->is_definition)
+    if (fn->is_function && fn->is_definition && fn->is_live)
       function(fn);
   format_helpers();
   scan_helpers();
@@ -3316,7 +3425,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     error("closing code buffer: %s", strerror(errno));
 
   for (Obj *fn = program; fn; fn = fn->next)
-    if (fn->is_function && fn->is_definition)
+    if (fn->is_function && fn->is_definition && fn->is_live)
       for (Obj *v = fn->locals; v; v = v->next)
         if (v->mix_static_local && !used_static_local(v, body))
           static_local_words -= (v->ty->size + 4) / 5;

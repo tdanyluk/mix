@@ -91,6 +91,12 @@ run bool-ops 0000000001
 run bool-packed 0000000001
 run bool-wide 0000000001
 run functions 0000000001
+run function-pointer 0000000001
+run function-pointer-extra 0000000001
+run unsigned-int 0000000001
+run bsearch 0000000001
+run bsearch-large 0000000001
+run bsearch-reentrant 0000000001
 run parameter-slots 0000000001
 run static-leaf 0000000001
 ./mixcc -O1 test-mix/static-leaf.c > "$tmp/test-program.mixal"
@@ -345,6 +351,7 @@ if ! awk '
 fi
 run main-recursion 0000000005
 run main-indirect-recursion 0000000005
+run main-function-pointer 0000000007
 run main-reference 0000000003
 run main-return 0000000005 0000000005
 run main-return 0000000006 0000000006
@@ -402,6 +409,26 @@ for opt in default -O1 -O2; do
   fi
 done
 run aoc2026_2 E rx examples/aoc2026_2.c 10 1
+for opt in -O1 -O2; do
+  ./mixcc "$opt" examples/aoc2026_3b_bsearch.c > "$tmp/test-program.mixal"
+  check_image
+  awk 'BEGIN {
+    points["0,0"] = points["0,1"] = points["1,0"] = points["1,1"] = 1
+    points["5,5"] = points["6,6"] = points["7,5"] = points["6,4"] = 1
+    points["138,138"] = points["139,139"] = points["139,137"] = points["140,138"] = 1
+    for (r = 0; r < 141; r++) {
+      for (c = 0; c < 141; c++)
+        printf "%s", points[r "," c] ? "#" : "."
+      print ""
+    }
+  }' | timeout 10 "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
+  printf '0000000003\n' > "$tmp/test-expected"
+  if [ -s "$tmp/test-error" ] || ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+    echo "aoc2026_3b_bsearch ($opt): incorrect result" >&2
+    cat "$tmp/test-error" >&2
+    exit 1
+  fi
+done
 printf '        BAD\n' > "$tmp/test-program.mixal"
 if "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error" ||
    [ ! -s "$tmp/test-error" ]; then
@@ -773,7 +800,7 @@ if ./mixcc -O1 test-mix/wide-compare-unsupported.c > "$tmp/test-output" 2> "$tmp
   echo "wide-compare-unsupported: missing optimized diagnostic" >&2
   exit 1
 fi
-reject unsupported 'only unsigned char is supported'
+reject unsupported 'type is not supported by the MIX target'
 reject bad-device 'device must be a constant'
 reject oversize 'do not fit in MIX memory'
 reject global-init 'does not support global initializers'

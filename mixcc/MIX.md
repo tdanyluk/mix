@@ -107,6 +107,8 @@ with `./factorial.sh`.
 The [host-C AoC 2026 day 1 example](examples/aoc2026_1_std.c) uses `printf`,
 `atoi`, and a declaration of `gets_s`; it requires a C runtime that provides
 `gets_s` and is not supported by the MIX compiler.
+The [AoC 2026 day 3b bsearch example](examples/aoc2026_3b_bsearch.c) can be
+run with `./run.sh examples/aoc2026_3b_bsearch.c < examples/aoc2026_3.in`.
 The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and
 [euler-1-stdio.c](examples/euler-1-stdio.c), runnable with
 `./square-stdio.sh` and `./euler-1-stdio.sh`. The square example accepts signed
@@ -114,7 +116,8 @@ inputs from -32767 through 32767.
 
 The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
-(-1073741823 through 1073741823). A word is five bytes; `sizeof(int)` and
+(-1073741823 through 1073741823). `unsigned int` ranges from 0 to 1073741823
+and arithmetic wraps modulo 1073741824. A word is five bytes; `sizeof(int)` and
 `sizeof(pointer)` are 5. Pointers use byte addresses, and every separately
 allocated object begins at a word boundary. `_Bool` occupies one byte, converts
 scalar values to 0 or 1, and its arrays are packed like `char` arrays.
@@ -169,15 +172,18 @@ comparisons, `if`, `while`, `for`, `do`, `break`, `continue`, `goto`, and
 `switch` with integer cases, fallthrough, and GNU case ranges, and
 short-circuit logical expressions. `main` must take no arguments. The
 unsupported constructs include floating point, `short`,
-`long`, unsigned integers other than `unsigned char`, structs, unions,
+`long`, unsigned `long long`, structs, unions,
 enums, string literals outside formatted I/O, variable-length arrays, bitwise operators,
-function pointers, variadic functions, and global initializers. There is no
+variadic functions, and global initializers. Function pointers can reference
+functions defined in the same source file, but not MIX builtins. There is no
 standard C library or linker; called functions and global objects must be
 defined in the same source file, except for the MIX builtins. References to
 globals through a separate `extern` declaration are not supported.
 
-`#include <stdlib.h>` provides `exit(int)`, which halts immediately with its
-argument in the accumulator. Returning from `main` also halts with its return
+`#include <stdlib.h>` provides standard-signature `bsearch` and `exit(int)`.
+The included `<stddef.h>` subset defines `size_t` as `unsigned int` and defines
+`NULL`. `exit` halts immediately with its argument in the accumulator.
+Returning from `main` also halts with its return
 value in the accumulator; falling off the end returns zero. Other functions
 return normally. The bundled emulator uses the accumulator as its process exit
 status after `HLT` (on Unix, only the low eight bits are exposed). Assembly

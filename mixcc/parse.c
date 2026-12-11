@@ -233,7 +233,7 @@ static Node *new_ulong(long val, Token *tok) {
   Node *node = new_node(ND_NUM, tok);
   node->val = val;
 #ifdef MIX_TARGET
-  node->ty = ty_int;
+  node->ty = ty_uint;
 #else
   node->ty = ty_ulong;
 #endif
@@ -1873,6 +1873,8 @@ static int64_t eval(Node *node) {
 
 #ifdef MIX_TARGET
 static int64_t mix_const_result(Node *node, int64_t value) {
+  if (node->ty->kind == TY_INT && node->ty->is_unsigned)
+    return (uint64_t)value & 1073741823;
   if (value < -1073741823LL || value > 1073741823LL)
     error_tok(node->tok, "constant expression overflows a MIX integer");
   return value;
@@ -1919,6 +1921,10 @@ static int64_t eval2(Node *node, char ***label) {
       return (uint64_t)eval(node->lhs) / eval(node->rhs);
     return eval(node->lhs) / eval(node->rhs);
   case ND_NEG:
+#ifdef MIX_TARGET
+    if (node->ty->kind == TY_INT && node->ty->is_unsigned)
+      return mix_const_result(node, -eval(node->lhs));
+#endif
     return -eval(node->lhs);
   case ND_MOD:
 #ifdef MIX_TARGET
@@ -1989,6 +1995,8 @@ static int64_t eval2(Node *node, char ***label) {
       return val != 0;
     if (node->ty->kind == TY_CHAR)
       return (uint64_t)val & 63;
+    if (node->ty->kind == TY_INT && node->ty->is_unsigned)
+      return (uint64_t)val & 1073741823;
 #endif
     if (is_integer(node->ty)) {
       switch (node->ty->size) {
