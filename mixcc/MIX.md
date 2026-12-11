@@ -118,8 +118,14 @@ The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
 (-1073741823 through 1073741823). `unsigned int` ranges from 0 to 1073741823
 and arithmetic wraps modulo 1073741824. A word is five bytes; `sizeof(int)` and
-`sizeof(pointer)` are 5. Pointers use byte addresses, and every separately
-allocated object begins at a word boundary. `_Bool` occupies one byte, converts
+`sizeof(pointer)` are 5. Every separately allocated object begins at a word
+boundary. Pointers to word-sized objects (`int`, `unsigned int`, `long long`,
+pointers, functions, and arrays of these) hold word addresses, so `p + 1` on an
+`int *` adds 1. Pointers to `char`, `_Bool`, and `void` hold byte addresses.
+Converting between the two kinds multiplies or divides the address by five;
+converting a misaligned byte address to a word pointer prints `MIX ERROR`.
+Conversions between pointers and integers keep the address unchanged, so the
+integer value of an `int *` is a word address. `_Bool` occupies one byte, converts
 scalar values to 0 or 1, and its arrays are packed like `char` arrays.
 `#include <stdbool.h>` provides `bool`, `true`, and `false`.
 MIX character literals use the

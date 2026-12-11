@@ -2474,7 +2474,11 @@ static Node *new_add(Node *lhs, Node *rhs, Token *tok) {
   }
 
   // ptr + num
+#ifdef MIX_TARGET
+  rhs = new_binary(ND_MUL, rhs, new_long(mix_pointer_scale(lhs->ty->base), tok), tok);
+#else
   rhs = new_binary(ND_MUL, rhs, new_long(lhs->ty->base->size, tok), tok);
+#endif
   return new_binary(ND_ADD, lhs, rhs, tok);
 }
 
@@ -2498,7 +2502,11 @@ static Node *new_sub(Node *lhs, Node *rhs, Token *tok) {
 
   // ptr - num
   if (lhs->ty->base && is_integer(rhs->ty)) {
+#ifdef MIX_TARGET
+    rhs = new_binary(ND_MUL, rhs, new_long(mix_pointer_scale(lhs->ty->base), tok), tok);
+#else
     rhs = new_binary(ND_MUL, rhs, new_long(lhs->ty->base->size, tok), tok);
+#endif
     add_type(rhs);
     Node *node = new_binary(ND_SUB, lhs, rhs, tok);
     node->ty = lhs->ty;
@@ -2510,10 +2518,14 @@ static Node *new_sub(Node *lhs, Node *rhs, Token *tok) {
     Node *node = new_binary(ND_SUB, lhs, rhs, tok);
 #ifdef MIX_TARGET
     node->ty = ty_int;
+    int scale = mix_pointer_scale(lhs->ty->base);
+    if (scale == 1)
+      return node;
+    return new_binary(ND_DIV, node, new_num(scale, tok), tok);
 #else
     node->ty = ty_long;
-#endif
     return new_binary(ND_DIV, node, new_num(lhs->ty->base->size, tok), tok);
+#endif
   }
 
   error_tok(tok, "invalid operands");

@@ -120,6 +120,37 @@ Type *pointer_to(Type *base) {
   return ty;
 }
 
+#ifdef MIX_TARGET
+// Objects whose size is a whole number of words are always word-aligned, so
+// pointers to them hold word addresses. Pointers to bytes (char, _Bool, void)
+// hold byte addresses; conversions between the two scale by five.
+bool mix_word_type(Type *ty) {
+  switch (ty->kind) {
+  case TY_INT:
+  case TY_LONG:
+  case TY_PTR:
+  case TY_FUNC:
+  case TY_ENUM:
+    return true;
+  case TY_ARRAY:
+    return mix_word_type(ty->base);
+  default:
+    return false;
+  }
+}
+
+bool mix_word_pointer(Type *ty) {
+  return (ty->kind == TY_PTR || ty->kind == TY_ARRAY) && mix_word_type(ty->base);
+}
+
+// Distance in address units between consecutive elements of type base.
+int mix_pointer_scale(Type *base) {
+  if (base->kind == TY_FUNC)
+    return 1;
+  return mix_word_type(base) ? base->size / 5 : base->size;
+}
+#endif
+
 Type *func_type(Type *return_ty) {
   // The C spec disallows sizeof(<function type>), but
   // GCC allows that and the expression is evaluated to 1.

@@ -95,13 +95,14 @@ run function-pointer 0000000001
 run function-pointer-extra 0000000001
 run pointer-opt 0000000001
 run pointer-update-alias 0000000001
+run word-pointers 0000000001
 for opt in -O1 -O2; do
   ./mixcc "$opt" test-mix/pointer-opt.c > "$tmp/test-program.mixal"
   if ! awk '
     /^\* [0-9]+: int walk\(/ { inside = 1; next }
     inside && /^\* [0-9]+: } \/\/ walk$/ { found = 1; inside = 0 }
     inside && / CMPA / { compare = 1 }
-    inside && / INCA 5$/ { increment = 1 }
+    inside && / INCA 1$/ { increment = 1 }
     inside && / (DIV|MUL|DEC6|INC6) / { extra = 1 }
     END { exit !(found && compare && increment && !extra) }
   ' "$tmp/test-program.mixal"; then

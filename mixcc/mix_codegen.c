@@ -299,8 +299,34 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   error_tok(tok, "external variable is not defined");
 }
 
+// Pointers to word-sized objects (and function designators) hold word
+// addresses; every other pointer holds a byte address.
+static bool word_value(Type *ty) {
+  return ty->kind == TY_FUNC || mix_word_pointer(ty);
+}
+
+static bool address_type(Type *ty) {
+  return ty->kind == TY_PTR || ty->kind == TY_ARRAY || ty->kind == TY_FUNC;
+}
+
+// Integer conversions keep the address unchanged; only conversions between
+// word and byte pointers rescale it.
+static bool rescaling_cast(Node *node) {
+  return node->kind == ND_CAST && address_type(node->ty) &&
+         address_type(node->lhs->ty) &&
+         word_value(node->ty) != word_value(node->lhs->ty);
+}
+
+// Strips conversions between pointer types, for uses that need only the
+// object's location and not the pointer's representation.
+static Node *strip_pointer_casts(Node *node) {
+  while (node->kind == ND_CAST && address_type(node->ty) && address_type(node->lhs->ty))
+    node = node->lhs;
+  return node;
+}
+
 static Node *strip_address_casts(Node *node) {
-  while (node->kind == ND_CAST &&
+  while (node->kind == ND_CAST && !rescaling_cast(node) &&
          !(node->ty->kind == TY_INT && node->ty->is_unsigned) &&
          !(node->lhs->ty->kind == TY_INT && node->lhs->ty->is_unsigned) &&
          (node->ty->kind == TY_INT || node->ty->kind == TY_PTR) &&
@@ -321,7 +347,7 @@ static bool array_sum(Node *node, TypeKind kind, Obj **array, Node **index) {
     return false;
   Node *offset = strip_address_casts(scaled->lhs);
   Node *size = strip_address_casts(scaled->rhs);
-  if (size->kind != ND_NUM || size->val != base->var->ty->base->size)
+  if (size->kind != ND_NUM || size->val != mix_pointer_scale(base->var->ty->base))
     return false;
   *array = base->var;
   *index = offset;
@@ -363,7 +389,7 @@ static Node *pointer_comparison_operand(Node *node) {
     return NULL;
   Node *rhs = node->rhs;
   while (rhs->kind == ND_CAST && rhs->ty->kind == TY_PTR &&
-         rhs->lhs->ty->kind == TY_PTR)
+         rhs->lhs->ty->kind == TY_PTR && !rescaling_cast(rhs))
     rhs = rhs->lhs;
   return rhs->kind == ND_VAR && rhs->ty->kind == TY_PTR ? rhs : NULL;
 }
@@ -402,10 +428,18 @@ static bool direct_byte(Node *node, char **operand, int *field) {
   return true;
 }
 
-static Node *integer_operand(Node *node) {
-  while (node->kind == ND_CAST && node->ty->kind == TY_INT &&
+static bool unit_scale(Node *node) {
+  return node->kind == ND_MUL && node->rhs->kind == ND_NUM && node->rhs->val == 1 &&
+         node->ty && node->ty->kind == TY_INT && node->lhs->ty &&
          node->lhs->ty->kind == TY_INT &&
-         node->ty->is_unsigned == node->lhs->ty->is_unsigned)
+         node->ty->is_unsigned == node->lhs->ty->is_unsigned;
+}
+
+static Node *integer_operand(Node *node) {
+  while ((node->kind == ND_CAST && node->ty->kind == TY_INT &&
+          node->lhs->ty->kind == TY_INT &&
+          node->ty->is_unsigned == node->lhs->ty->is_unsigned) ||
+         unit_scale(node))
     node = node->lhs;
   return node;
 }
@@ -792,6 +826,40 @@ static void byte_address_to_word(bool aligned) {
   emit("        LD1 TMPA");
 }
 
+static void word_address_to_index(void) {
+  emit("        STA TMPA");
+  emit("        LD1 TMPA");
+}
+
+static void word_to_byte_address(void) {
+  emit("        MUL %s", constant(5));
+  emit("        SLAX 5");
+}
+
+static void byte_to_word_address(void) {
+  emit("        SRAX 5");
+  emit("        DIV %s", constant(5));
+  emit("        JXNZ FAIL");
+}
+
+static bool null_constant(Node *node) {
+  while (node->kind == ND_CAST)
+    node = node->lhs;
+  return node->kind == ND_NUM && node->val == 0;
+}
+
+// Leaves in rI1 the word address of the word-aligned object that a points to.
+static void device_address(Node *a) {
+  Node *inner = strip_pointer_casts(a);
+  if (word_value(inner->ty)) {
+    expr(inner);
+    word_address_to_index();
+  } else {
+    expr(a);
+    byte_address_to_word(true);
+  }
+}
+
 static void byte_field(int id) {
   if (optimize)
     emit("        SLAX 5");
@@ -889,13 +957,10 @@ static void address(Node *node) {
     check_type(node->var->ty, node->tok);
     if (!node->var->is_local && node->var->init_data)
       error_tok(node->tok, "initialized data and string literals are not supported");
-    emit("        ENT1 %s", node->var->is_function ?
+    emit("        ENTA %s", node->var->is_function ?
          object_label(node->var) : object_operand(node->var, node->tok, 0));
-    emit("        ST1 TMPA");
-    emit("        LDA TMPA");
-    emit("        MUL %s", constant(5));
-    emit("        STX TMPA");
-    emit("        LDA TMPA");
+    if (!node->var->is_function && !mix_word_type(node->var->ty))
+      word_to_byte_address();
     return;
   case ND_DEREF:
     if (optimize) {
@@ -910,8 +975,6 @@ static void address(Node *node) {
                         object_operand(array, node->tok, offset) :
                         indexed_int_address(array, index, node->tok);
         emit("        ENTA %s", operand);
-        emit("        MUL %s", constant(5));
-        emit("        SLAX 5");
         return;
       }
     }
@@ -936,7 +999,7 @@ static void load(Type *ty, Token *tok) {
     byte_field(id);
     emit("B%d     LDA 0,1(1:1)", id);
   } else {
-    byte_address_to_word(true);
+    word_address_to_index();
     emit("        LDA 0,1");
   }
 }
@@ -945,18 +1008,19 @@ static void store(Type *ty, Token *tok) {
   check_type(ty, tok);
   if (ty->kind == TY_CHAR && !optimize)
     narrow_char();
+  if (!byte_type(ty)) {
+    emit("        INC6 1");
+    emit("        LD1 0,6");
+    emit("        STA 0,1");
+    return;
+  }
   emit("        STA TMPV");
   pop();
-  byte_address_to_word(!byte_type(ty));
-  if (byte_type(ty)) {
-    int id = label();
-    byte_field(id);
-    emit("        LDA TMPV");
-    emit("B%d     STA 0,1(1:1)", id);
-  } else {
-    emit("        LDA TMPV");
-    emit("        STA 0,1");
-  }
+  byte_address_to_word(false);
+  int id = label();
+  byte_field(id);
+  emit("        LDA TMPV");
+  emit("B%d     STA 0,1(1:1)", id);
 }
 
 static void comparison(char *jump, char *operand) {
@@ -1221,10 +1285,7 @@ static void scan_call(Node *node, bool discard_result) {
       if (direct[index]) {
         emit("        STA %s", direct[index]);
       } else {
-        emit("        STA SVAL");
-        emit("        LDA %d,6", stacked - stack_index[index] + 1);
-        byte_address_to_word(true);
-        emit("        LDA SVAL");
+        emit("        LD1 %d,6", stacked - stack_index[index] + 1);
         emit("        STA 0,1");
       }
       emit("        LDA SCOUNT");
@@ -1277,8 +1338,7 @@ static void call(Node *node, bool discard_result) {
         n++;
       }
     }
-    emit("        LDA %d,6", n + 1);
-    byte_address_to_word(true);
+    emit("        LD1 %d,6", n + 1);
     emit("        JMP 0,1");
     emit("        INC6 %d", n + 1);
     return;
@@ -1325,10 +1385,8 @@ static void call(Node *node, bool discard_result) {
     int device = device_value(a->next);
     int before = label(), after = label();
     char *direct = optimize ? direct_address(a, 0) : NULL;
-    if (!direct) {
-      expr(a);
-      byte_address_to_word(true);
-    }
+    if (!direct)
+      device_address(a);
     emit("L%d     JBUS L%d(%d)", before, before, device);
     emit("        %s %s(%d)", !strcmp(fn->name, "in") ? "IN" : "OUT",
          direct ? direct : "0,1", device);
@@ -1349,8 +1407,7 @@ static void call(Node *node, bool discard_result) {
     expr(a);
     if (!direct) {
       push();
-      expr(a->next);
-      byte_address_to_word(true);
+      device_address(a->next);
       pop();
     }
     emit("        CHAR");
@@ -1378,8 +1435,7 @@ static void call(Node *node, bool discard_result) {
       emit("        LDA %s", direct);
       emit("        LDX %s", direct_address(a, 1));
     } else {
-      expr(a);
-      byte_address_to_word(true);
+      device_address(a);
       emit("        LDA 0,1");
       emit("        LDX 1,1");
     }
@@ -1780,7 +1836,7 @@ static bool pointer_compound_update(Node *node) {
   Node *size = integer_operand(scaled->rhs);
   if (count->kind != ND_NUM || size->kind != ND_NUM ||
       count->ty->is_unsigned || size->ty->is_unsigned ||
-      size->val != address->lhs->ty->base->size ||
+      size->val != mix_pointer_scale(address->lhs->ty->base) ||
       count->val < -4095 || count->val > 4095 ||
       size->val < 1 || size->val > 4095 ||
       count->val * size->val < -4095 || count->val * size->val > 4095)
@@ -1894,6 +1950,10 @@ static void expr(Node *node) {
     expr(node->lhs);
     comparison(node->kind == ND_EQ ? "JE" : "JNE",
                object_operand(pointer->var, pointer->tok, 0));
+    return;
+  }
+  if (unit_scale(node)) {
+    expr(node->lhs);
     return;
   }
   switch (node->kind) {
@@ -2064,6 +2124,12 @@ static void expr(Node *node) {
     if (node->lhs->ty->kind == TY_LONG)
       error_tok(node->tok, "conversion from long long is not supported on MIX");
     expr(node->lhs);
+    if (rescaling_cast(node) && !null_constant(node->lhs)) {
+      if (word_value(node->lhs->ty))
+        word_to_byte_address();
+      else
+        byte_to_word_address();
+    }
     if (node->ty->kind == TY_CHAR && (!optimize || !fits_char(node->lhs)))
       narrow_char();
     if (node->ty->kind == TY_INT && node->ty->is_unsigned &&
@@ -3214,7 +3280,7 @@ static bool stack_free_scalar(Node *node) {
 }
 
 static bool stack_free_buffer(Node *node) {
-  node = strip_address_casts(node);
+  node = strip_address_casts(strip_pointer_casts(node));
   if (node->kind == ND_VAR)
     return !node->var->is_local && node->var->ty->kind == TY_ARRAY;
   return node->kind == ND_ADDR && node->lhs->kind == ND_VAR &&

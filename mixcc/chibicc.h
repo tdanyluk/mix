@@ -406,6 +406,11 @@ bool is_numeric(Type *ty);
 bool is_compatible(Type *t1, Type *t2);
 Type *copy_type(Type *ty);
 Type *pointer_to(Type *base);
+#ifdef MIX_TARGET
+bool mix_word_type(Type *ty);
+bool mix_word_pointer(Type *ty);
+int mix_pointer_scale(Type *base);
+#endif
 Type *func_type(Type *return_ty);
 Type *array_of(Type *base, int size);
 Type *vla_of(Type *base, Node *expr);
