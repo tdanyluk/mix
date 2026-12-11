@@ -19,7 +19,7 @@ void mix_codegen(Obj *prog, FILE *out, int optimization_level);
 static void check_tokens(Token *tok) {
   for (; tok->kind != TK_EOF; tok = tok->next) {
     char *unsupported[] = {
-      "short", "signed", "float", "double", "_Bool", "enum",
+      "short", "signed", "float", "double", "enum",
       "struct", "union", "_Atomic", "_Complex", "_Thread_local",
     };
     for (int i = 0; i < sizeof(unsupported) / sizeof(*unsupported); i++)

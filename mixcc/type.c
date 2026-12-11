@@ -1,9 +1,9 @@
 #include "chibicc.h"
 
 Type *ty_void = &(Type){TY_VOID, 1, 1};
-Type *ty_bool = &(Type){TY_BOOL, 1, 1};
 
 #ifdef MIX_TARGET
+Type *ty_bool = &(Type){TY_BOOL, 1, 1};
 Type *ty_char = &(Type){TY_CHAR, 1, 1, true};
 Type *ty_short = &(Type){TY_SHORT, 2, 2};
 Type *ty_int = &(Type){TY_INT, 5, 5};
@@ -14,6 +14,7 @@ Type *ty_ushort = &(Type){TY_SHORT, 2, 2, true};
 Type *ty_uint = &(Type){TY_INT, 5, 5, true};
 Type *ty_ulong = &(Type){TY_LONG, 10, 5, true};
 #else
+Type *ty_bool = &(Type){TY_BOOL, 1, 1};
 Type *ty_char = &(Type){TY_CHAR, 1, 1};
 Type *ty_short = &(Type){TY_SHORT, 2, 2};
 Type *ty_int = &(Type){TY_INT, 4, 4};
@@ -66,6 +67,8 @@ bool is_compatible(Type *t1, Type *t2) {
     return false;
 
   switch (t1->kind) {
+  case TY_BOOL:
+    return true;
   case TY_CHAR:
   case TY_SHORT:
   case TY_INT:
@@ -167,9 +170,9 @@ static Type *get_common_type(Type *ty1, Type *ty2) {
   if (ty1->kind == TY_FLOAT || ty2->kind == TY_FLOAT)
     return ty_float;
 
-  if (ty1->size < 4)
+  if (ty1->kind == TY_BOOL || ty1->size < 4)
     ty1 = ty_int;
-  if (ty2->size < 4)
+  if (ty2->kind == TY_BOOL || ty2->size < 4)
     ty2 = ty_int;
 
   if (ty1->size != ty2->size)

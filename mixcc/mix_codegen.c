@@ -42,6 +42,7 @@ static bool frameless_parameters;
 static bool void_return;
 static Obj *unroll_index;
 static long unroll_value;
+static Node *reused_char;
 static bool allow_unroll;
 static bool did_unroll;
 static char *last_source_line;
@@ -196,6 +197,7 @@ static void load_constant(long value) {
 static void check_type(Type *ty, Token *tok) {
   switch (ty->kind) {
   case TY_VOID:
+  case TY_BOOL:
   case TY_CHAR:
     return;
   case TY_INT:
@@ -336,6 +338,16 @@ static bool char_array_index(Node *node, Obj **array, Node **index) {
          char_array_sum(node->lhs, array, index);
 }
 
+static bool byte_type(Type *ty) {
+  return ty->kind == TY_CHAR || ty->kind == TY_BOOL;
+}
+
+static bool byte_array_index(Node *node, Obj **array, Node **index) {
+  return char_array_index(node, array, index) ||
+         (node->kind == ND_DEREF && node->ty->kind == TY_BOOL &&
+          array_sum(node->lhs, TY_BOOL, array, index));
+}
+
 static bool int_array_index(Node *node, Obj **array, Node **index) {
   return node->kind == ND_DEREF && node->ty->kind == TY_INT &&
          !node->ty->is_unsigned && array_sum(node->lhs, TY_INT, array, index);
@@ -359,15 +371,15 @@ static char *direct_address(Node *node, int word) {
   return NULL;
 }
 
-static bool direct_char(Node *node, char **operand, int *field) {
-  if (node->kind == ND_VAR && node->ty->kind == TY_CHAR) {
+static bool direct_byte(Node *node, char **operand, int *field) {
+  if (node->kind == ND_VAR && byte_type(node->ty)) {
     *operand = object_operand(node->var, node->tok, 0);
     *field = 1;
     return true;
   }
   Obj *array;
   Node *index;
-  if (!char_array_index(node, &array, &index) || index->kind != ND_NUM ||
+  if (!byte_array_index(node, &array, &index) || index->kind != ND_NUM ||
       index->val < 0 || index->val >= array->ty->array_len)
     return false;
   *operand = object_operand(array, node->tok, index->val / 5);
@@ -380,6 +392,20 @@ static Node *integer_operand(Node *node) {
          node->lhs->ty->kind == TY_INT)
     node = node->lhs;
   return node;
+}
+
+static bool integer_literal(Node *node, long *value) {
+  node = integer_operand(node);
+  if (node->ty->kind != TY_INT || node->ty->is_unsigned)
+    return false;
+  bool negative = node->kind == ND_NEG;
+  if (negative)
+    node = integer_operand(node->lhs);
+  if (node->kind != ND_NUM || node->ty->kind != TY_INT || node->ty->is_unsigned ||
+      node->val < 0 || node->val > 1073741823L)
+    return false;
+  *value = negative ? -node->val : node->val;
+  return true;
 }
 
 static bool simple_int_index(Node *index) {
@@ -451,7 +477,27 @@ static bool uses_object(Node *node, Obj *object) {
   if (!node)
     return false;
   return (node->kind == ND_VAR && node->var == object) ||
-         uses_object(node->lhs, object) || uses_object(node->rhs, object);
+         uses_object(node->next, object) || uses_object(node->lhs, object) ||
+         uses_object(node->rhs, object) || uses_object(node->cond, object) ||
+         uses_object(node->then, object) || uses_object(node->els, object) ||
+         uses_object(node->init, object) || uses_object(node->inc, object) ||
+         uses_object(node->body, object) || uses_object(node->args, object) ||
+         uses_object(node->cas_addr, object) || uses_object(node->cas_old, object) ||
+         uses_object(node->cas_new, object) || uses_object(node->atomic_expr, object);
+}
+
+static bool takes_address(Node *node, Obj *object) {
+  if (!node)
+    return false;
+  if (node->kind == ND_ADDR && node->lhs->kind == ND_VAR && node->lhs->var == object)
+    return true;
+  return takes_address(node->next, object) || takes_address(node->lhs, object) ||
+         takes_address(node->rhs, object) || takes_address(node->cond, object) ||
+         takes_address(node->then, object) || takes_address(node->els, object) ||
+         takes_address(node->init, object) || takes_address(node->inc, object) ||
+         takes_address(node->body, object) || takes_address(node->args, object) ||
+         takes_address(node->cas_addr, object) || takes_address(node->cas_old, object) ||
+         takes_address(node->cas_new, object) || takes_address(node->atomic_expr, object);
 }
 
 static bool initialized_int_elements(Node *node, Obj *object, bool *seen) {
@@ -489,7 +535,7 @@ static bool fully_initialized_int_array(Node *node, Obj *object) {
 }
 
 static bool fits_char(Node *node) {
-  if (node->ty->kind == TY_CHAR)
+  if (byte_type(node->ty))
     return true;
   if (node->kind == ND_NUM)
     return node->val >= 0 && node->val <= 63;
@@ -516,7 +562,8 @@ static bool has_call(Node *node, Obj *target) {
           fn->is_definition ||
           (strcmp(fn->name, "in") && strcmp(fn->name, "out") &&
            strcmp(fn->name, "chr") && strcmp(fn->name, "num") &&
-           strcmp(fn->name, "printf") && strcmp(fn->name, "scanf")))
+           strcmp(fn->name, "printf") && strcmp(fn->name, "scanf") &&
+           strcmp(fn->name, "exit")))
         return true;
     }
   }
@@ -587,6 +634,9 @@ static void variable_declarator(FILE *out, Type *ty, char *name) {
   switch (ty->kind) {
   case TY_VOID:
     fprintf(out, "void %s", name);
+    return;
+  case TY_BOOL:
+    fprintf(out, "_Bool %s", name);
     return;
   case TY_CHAR:
     while (ty->origin)
@@ -754,7 +804,7 @@ static void load(Type *ty, Token *tok) {
   check_type(ty, tok);
   if (ty->kind == TY_ARRAY)
     return;
-  if (ty->kind == TY_CHAR) {
+  if (byte_type(ty)) {
     int id = label();
     byte_address_to_word(false);
     byte_field(id);
@@ -771,8 +821,8 @@ static void store(Type *ty, Token *tok) {
     narrow_char();
   emit("        STA TMPV");
   pop();
-  byte_address_to_word(ty->kind != TY_CHAR);
-  if (ty->kind == TY_CHAR) {
+  byte_address_to_word(!byte_type(ty));
+  if (byte_type(ty)) {
     int id = label();
     byte_field(id);
     emit("        LDA TMPV");
@@ -871,10 +921,11 @@ static void print_call(Node *node, bool discard_result) {
       if (!arg)
         error_tok(node->tok, "not enough printf arguments");
       add_type(arg);
-      if (arg->ty->kind != TY_INT && arg->ty->kind != TY_CHAR)
+      if (arg->ty->kind != TY_INT && arg->ty->kind != TY_CHAR &&
+          arg->ty->kind != TY_BOOL)
         error_tok(arg->tok, "printf %%d requires a one-word integer");
       Node *value = integer_operand(arg);
-      bool nonnegative = arg->ty->kind == TY_CHAR ||
+      bool nonnegative = byte_type(arg->ty) ||
                          (value->kind == ND_NUM && value->val >= 0);
       single_nonnegative = nonnegative;
       max_output += nonnegative ? 10 : 11;
@@ -1427,7 +1478,8 @@ static void wide_expr(Node *node) {
       wide_expr(node->lhs);
       return;
     }
-    if (node->lhs->ty->kind == TY_INT || node->lhs->ty->kind == TY_CHAR) {
+    if (node->lhs->ty->kind == TY_INT || node->lhs->ty->kind == TY_CHAR ||
+        node->lhs->ty->kind == TY_BOOL) {
       expr(node->lhs);
       emit("        STA TMPA");
       emit("        LDX TMPA");
@@ -1530,7 +1582,7 @@ static bool simple_scalar_rhs(Node *node) {
       node->lhs->ty->kind == TY_CHAR) {
     char *operand;
     int field;
-    return direct_char(node->lhs, &operand, &field);
+    return direct_byte(node->lhs, &operand, &field);
   }
   if (node->kind == ND_NUM || (node->kind == ND_VAR && node->ty->kind == TY_INT))
     return !node->ty->is_unsigned;
@@ -1544,10 +1596,26 @@ static bool scalar_compound_update(Node *node) {
   NodeKind operation;
   if (!compound_parts(node, &target, &operation, &rhs) ||
       target->kind != ND_VAR || target->ty->kind != TY_INT ||
-      target->ty->is_unsigned || !simple_scalar_rhs(rhs) ||
-      uses_object(rhs, target->var))
+      target->ty->is_unsigned || rhs->ty->kind != TY_INT || rhs->ty->is_unsigned)
     return false;
   char *operand = object_operand(target->var, node->tok, 0);
+  if (!simple_scalar_rhs(rhs) || uses_object(rhs, target->var)) {
+    emit("        LDA %s", operand);
+    push();
+    expr(rhs);
+    emit("        STA TMPV");
+    pop();
+    if (operation == ND_ADD)
+      emit("        ADD TMPV");
+    else if (operation == ND_SUB)
+      emit("        SUB TMPV");
+    else {
+      emit("        MUL TMPV");
+      emit("        SLAX 5");
+    }
+    emit("        STA %s", operand);
+    return true;
+  }
   expr(rhs);
   if (operation == ND_SUB) {
     emit("        STA TMPV");
@@ -1584,6 +1652,8 @@ static void expr(Node *node) {
   if (!node->ty)
     error_tok(node->tok, "expression is not supported by the MIX target");
   check_type(node->ty, node->tok);
+  if (node == reused_char)
+    return;
   if (node->ty->kind == TY_LONG) {
     wide_expr(node);
     return;
@@ -1624,16 +1694,16 @@ static void expr(Node *node) {
         }
       }
     }
-    if (optimize && node->ty->kind == TY_CHAR) {
+    if (optimize && byte_type(node->ty)) {
       char *operand;
       int field;
-      if (direct_char(node, &operand, &field)) {
+      if (direct_byte(node, &operand, &field)) {
         emit("        LDA %s(%d:%d)", operand, field, field);
         return;
       }
       Obj *array;
       Node *index;
-      if (char_array_index(node, &array, &index) && index->kind != ND_NUM) {
+      if (byte_array_index(node, &array, &index) && index->kind != ND_NUM) {
         int id = label();
         char *base = indexed_char_address(array, index, node->tok);
         byte_field(id);
@@ -1673,10 +1743,10 @@ static void expr(Node *node) {
         }
       }
     }
-    if (optimize && node->ty->kind == TY_CHAR) {
+    if (optimize && byte_type(node->ty)) {
       char *operand;
       int field;
-      if (direct_char(node->lhs, &operand, &field)) {
+      if (direct_byte(node->lhs, &operand, &field)) {
         expr(node->rhs);
         emit("        STA %s(%d:%d)", operand, field, field);
         return;
@@ -1685,9 +1755,9 @@ static void expr(Node *node) {
       Node *index;
       Node *value = node->rhs;
       while (value->kind == ND_CAST &&
-             (value->ty->kind == TY_CHAR || value->ty->kind == TY_INT))
+             (byte_type(value->ty) || value->ty->kind == TY_INT))
         value = value->lhs;
-      if (char_array_index(node->lhs, &array, &index) &&
+      if (byte_array_index(node->lhs, &array, &index) &&
           index->kind == ND_VAR && index->ty->kind == TY_INT &&
           value->kind == ND_NUM && value->val >= 0 && value->val <= 63) {
         int id = label();
@@ -1713,6 +1783,21 @@ static void expr(Node *node) {
     store(node->ty, node->tok);
     return;
   case ND_CAST:
+    if (node->ty->kind == TY_BOOL) {
+      if (node->lhs->kind == ND_NUM) {
+        load_constant(node->lhs->val != 0);
+      } else if (node->lhs->ty->kind == TY_BOOL) {
+        expr(node->lhs);
+      } else {
+        int yes = label(), end = label();
+        branch_condition(node->lhs, yes, true);
+        emit("        ENTA 0");
+        emit("        JMP L%d", end);
+        emit("L%d     ENTA 1", yes);
+        emit("L%d     NOP", end);
+      }
+      return;
+    }
     if (node->lhs->ty->kind == TY_LONG)
       error_tok(node->tok, "conversion from long long is not supported on MIX");
     expr(node->lhs);
@@ -1720,6 +1805,13 @@ static void expr(Node *node) {
       narrow_char();
     return;
   case ND_NEG:
+    if (optimize) {
+      long value;
+      if (integer_literal(node, &value)) {
+        load_constant(value);
+        return;
+      }
+    }
     expr(node->lhs);
     emit("        STA TMPV");
     emit("        LDAN TMPV");
@@ -1762,7 +1854,7 @@ static void expr(Node *node) {
   }
   case ND_COND: {
     int otherwise = label(), end = label();
-    if (node->cond->ty->kind == TY_LONG)
+    if (optimize || node->cond->ty->kind == TY_LONG)
       branch_condition(node->cond, otherwise, false);
     else {
       expr(node->cond);
@@ -1826,22 +1918,21 @@ static void expr(Node *node) {
       }
       return;
     }
-    if (rhs->kind == ND_NUM || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
-      if (rhs->kind == ND_NUM &&
-          (rhs->val < -1073741823LL || rhs->val > 1073741823LL))
-        error_tok(rhs->tok, "integer literal out of MIX range");
-      bool immediate = rhs->kind == ND_NUM && rhs->val >= -4095 &&
-                       rhs->val <= 4095 &&
+    long literal_value;
+    bool literal = integer_literal(rhs, &literal_value);
+    if (literal || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
+      bool immediate = literal && literal_value >= -4095 &&
+                       literal_value <= 4095 &&
                        (node->kind == ND_ADD || node->kind == ND_SUB);
       char *operand = immediate ? NULL :
-                      rhs->kind == ND_NUM ? constant(rhs->val) :
+                      literal ? constant(literal_value) :
                       object_operand(rhs->var, rhs->tok, 0);
       expr(node->lhs);
       switch (node->kind) {
       case ND_ADD:
       case ND_SUB:
         if (immediate)
-          emit("        %s %ld", node->kind == ND_ADD ? "INCA" : "DECA", rhs->val);
+          emit("        %s %ld", node->kind == ND_ADD ? "INCA" : "DECA", literal_value);
         else
           emit("        %s %s", node->kind == ND_ADD ? "ADD" : "SUB", operand);
         break;
@@ -1937,7 +2028,9 @@ static void expr_discard(Node *node) {
              value->lhs->ty->kind == TY_INT)
         value = value->lhs;
       if (value->kind == ND_NUM ||
-          (simple_int_value(value) && !uses_object(value, node->lhs->var))) {
+          (simple_int_value(value) && !uses_object(value, node->lhs->var)) ||
+          (node->lhs->var->is_local && !uses_object(value, node->lhs->var) &&
+           !takes_address(current_function->body, node->lhs->var))) {
         expr_discard(node->rhs);
         return;
       }
@@ -2118,19 +2211,21 @@ static void branch_condition(Node *node, int target, bool when_true) {
       emit("        %s L%d", jump, target);
       return;
     }
-    if (rhs->kind == ND_NUM || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
+    long literal_value;
+    bool literal = integer_literal(rhs, &literal_value);
+    if (literal || (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT)) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(rhs->ty, rhs->tok);
       expr(node->lhs);
-      if (rhs->kind == ND_NUM && rhs->val == 0) {
+      if (literal && literal_value == 0) {
         char *jump = node->kind == ND_EQ ? (when_true ? "JAZ" : "JANZ") :
                      node->kind == ND_NE ? (when_true ? "JANZ" : "JAZ") :
                      node->kind == ND_LT ? (when_true ? "JAN" : "JANN") :
                                            (when_true ? "JANP" : "JAP");
         emit("        %s L%d", jump, target);
       } else {
-        char *operand = rhs->kind == ND_NUM ? constant(rhs->val) :
+        char *operand = literal ? constant(literal_value) :
                         object_operand(rhs->var, rhs->tok, 0);
         char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
                      node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
@@ -2448,6 +2543,63 @@ static bool terminates(Node *node) {
          terminates(node->then) && terminates(node->els);
 }
 
+static Node *promoted_char(Node *node) {
+  while (node->kind == ND_CAST &&
+         (node->ty->kind == TY_INT || node->ty->kind == TY_CHAR) &&
+         node->lhs->ty->kind == TY_CHAR)
+    node = node->lhs;
+  return node;
+}
+
+static Node *reusable_char_after_if(Node *first, Node *second) {
+  if (!second || first->kind != ND_IF || first->els || !terminates(first->then))
+    return NULL;
+  if (second->kind == ND_BLOCK && !second->block_open) {
+    second = second->body;
+    while (second && second->kind == ND_EXPR_STMT &&
+           second->lhs->kind == ND_NULL_EXPR)
+      second = second->next;
+    if (!second || second->next)
+      return NULL;
+  }
+  if (second->kind != ND_EXPR_STMT)
+    return NULL;
+  add_type(first->cond);
+  Node *cond = first->cond;
+  long value;
+  if (cond->kind != ND_EQ || !integer_literal(cond->rhs, &value) || value != 0)
+    return NULL;
+  Node *checked = promoted_char(cond->lhs);
+  Obj *array;
+  Node *index;
+  if (!char_array_index(checked, &array, &index) || !simple_int_index(index))
+    return NULL;
+
+  add_type(second->lhs);
+  Node *assign = second->lhs;
+  Obj *zeroed = NULL;
+  if (assign->kind == ND_COMMA && assign->lhs->kind == ND_MEMZERO) {
+    zeroed = assign->lhs->var;
+    assign = assign->rhs;
+  }
+  if (assign->kind != ND_ASSIGN || assign->lhs->kind != ND_VAR ||
+      assign->lhs->ty->kind != TY_INT || zeroed == index->var)
+    return NULL;
+  Node *call_node = integer_operand(assign->rhs);
+  if (call_node->kind != ND_FUNCALL || call_node->lhs->kind != ND_VAR ||
+      !call_node->lhs->var->is_function || !call_node->lhs->var->is_definition ||
+      !call_node->args || call_node->args->next)
+    return NULL;
+  Node *argument = promoted_char(call_node->args);
+  Obj *arg_array;
+  Node *arg_index;
+  if (!char_array_index(argument, &arg_array, &arg_index) ||
+      !simple_int_index(arg_index) || arg_array != array ||
+      arg_index->var != index->var)
+    return NULL;
+  return argument;
+}
+
 static bool wide_divmod_if(Node *node) {
   add_type(node->cond);
   Node *cond = node->cond;
@@ -2510,7 +2662,14 @@ static bool wide_divmod_if(Node *node) {
 
 static void block_contents(Node *node) {
   for (Node *n = node->body; n; n = n->next) {
-    if (optimize && divmod_pair(n, n->next))
+    Node *reuse = optimize ? reusable_char_after_if(n, n->next) : NULL;
+    if (reuse) {
+      stmt(n);
+      reused_char = reuse;
+      stmt(n->next);
+      reused_char = NULL;
+      n = n->next;
+    } else if (optimize && divmod_pair(n, n->next))
       n = n->next;
     else
       stmt(n);
@@ -2567,7 +2726,8 @@ static void stmt(Node *node) {
     return;
   case ND_SWITCH: {
     add_type(node->cond);
-    if (node->cond->ty->kind != TY_INT && node->cond->ty->kind != TY_CHAR)
+    if (node->cond->ty->kind != TY_INT && node->cond->ty->kind != TY_CHAR &&
+        node->cond->ty->kind != TY_BOOL)
       error_tok(node->tok, "switch requires a one-word signed integer on MIX");
     check_type(node->cond->ty, node->tok);
     expr(node->cond);
@@ -2695,11 +2855,42 @@ static bool direct_integer_parameter(Obj *fn, Obj *var) {
   return false;
 }
 
+static bool stack_free_scalar(Node *node);
+
+static bool stack_free_condition(Node *node) {
+  add_type(node);
+  node = integer_operand(node);
+  if (node->kind == ND_EQ || node->kind == ND_NE ||
+      node->kind == ND_LT || node->kind == ND_LE) {
+    Node *rhs = integer_operand(node->rhs);
+    long value;
+    return (integer_literal(rhs, &value) ||
+            (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT && !rhs->ty->is_unsigned)) &&
+           stack_free_scalar(node->lhs);
+  }
+  return stack_free_scalar(node);
+}
+
 static bool stack_free_scalar(Node *node) {
   add_type(node);
   node = integer_operand(node);
-  return (node->kind == ND_NUM || node->kind == ND_VAR) &&
-         node->ty->kind == TY_INT && !node->ty->is_unsigned;
+  if (node->ty->kind != TY_INT || node->ty->is_unsigned)
+    return false;
+  if (node->kind == ND_NUM || node->kind == ND_VAR)
+    return true;
+  long value;
+  if (integer_literal(node, &value))
+    return true;
+  if (node->kind == ND_COND)
+    return stack_free_condition(node->cond) &&
+           stack_free_scalar(node->then) && stack_free_scalar(node->els);
+  if (node->kind == ND_ADD || node->kind == ND_SUB || node->kind == ND_MUL) {
+    Node *rhs = integer_operand(node->rhs);
+    return (integer_literal(rhs, &value) ||
+            (rhs->kind == ND_VAR && rhs->ty->kind == TY_INT && !rhs->ty->is_unsigned)) &&
+           stack_free_scalar(node->lhs);
+  }
+  return false;
 }
 
 static bool stack_free_buffer(Node *node) {
@@ -2825,7 +3016,7 @@ static void function(Obj *fn) {
       for (Obj *p = fn->params; p; p = p->next) {
         if (!register_parameter(fn))
           emit("        LDA %d,6", nparams - i);
-        if (p->ty->kind == TY_CHAR) {
+        if (byte_type(p->ty)) {
           emit("        STZ %s", object_operand(p, p->tok, 0));
           emit("        STA %s(1:1)", object_operand(p, p->tok, 0));
         } else {
@@ -2870,7 +3061,7 @@ static void function(Obj *fn) {
       continue;
     }
     emit("        LDA %d,5", nparams + !leaf - i);
-    if (p->ty->kind == TY_CHAR) {
+    if (byte_type(p->ty)) {
       emit("        STZ %d,5", p->offset);
       emit("        STA %d,5(1:1)", p->offset);
     } else if (p->ty->kind == TY_LONG) {
@@ -3061,6 +3252,7 @@ static void reset_codegen(void) {
   optimize = static_frame = main_uses_stack = main_referenced = false;
   direct_main = frameless_parameters = void_return = false;
   unroll_index = NULL;
+  reused_char = NULL;
   unroll_value = 0;
   allow_unroll = did_unroll = false;
   last_source_line = source_position = NULL;

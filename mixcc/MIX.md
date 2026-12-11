@@ -116,7 +116,10 @@ The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
 (-1073741823 through 1073741823). A word is five bytes; `sizeof(int)` and
 `sizeof(pointer)` are 5. Pointers use byte addresses, and every separately
-allocated object begins at a word boundary. MIX character literals use the
+allocated object begins at a word boundary. `_Bool` occupies one byte, converts
+scalar values to 0 or 1, and its arrays are packed like `char` arrays.
+`#include <stdbool.h>` provides `bool`, `true`, and `false`.
+MIX character literals use the
 MIX character set (`'A'` is 1 and `'0'` is 30), not ASCII. Arithmetic overflow,
 invalid pointers, and out-of-bounds accesses are not checked.
 
@@ -130,13 +133,24 @@ retained when needed. One-word integer parameters can use their incoming
 stack slots directly instead of being copied into a second slot.
 Simple leaf functions that cannot change the stack pointer can access integer
 parameters relative to it without a frame. A stack-free leaf with exactly one
-integer parameter and no other locals receives its argument in the accumulator.
+integer parameter and no other locals receives its argument in the accumulator,
+including eligible arithmetic and conditional return expressions. `exit` is a
+builtin and does not by itself make a function non-leaf.
 Void functions do not generate a zero return value when returning or falling
 through.
 Compound addition and subtraction by a small constant on an integer array
 element with a simple index use direct indexed word access.
 Scalar compound addition, subtraction, and multiplication with side-effect-free,
-independent operands use direct scalar access.
+independent operands use direct scalar access. Other one-word scalar compound
+updates preserve the old value across the right-hand expression without
+computing an indirect address.
+For an immediately following single-argument call, a dynamically indexed
+character tested against zero is reused when the matching branch cannot fall
+through and the array and index are unchanged.
+Eligible scalar initializers omit the preceding zero store when the initializer
+cannot observe the old value.
+Negative one-word integer literals and conditional-expression branches are
+lowered directly.
 Discarded postfix integer updates avoid computing their old value.
 Loop conditions that are positive one-word integer literals do not generate a test.
 Integer array accesses with a variable index plus an in-array constant offset

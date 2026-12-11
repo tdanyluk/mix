@@ -85,6 +85,10 @@ reject() {
 
 run example 0000000034
 run bytes 0000000001
+run bool '0000000001 0000000000
+0000000001'
+run bool-ops 0000000001
+run bool-packed 0000000001
 run functions 0000000001
 run parameter-slots 0000000001
 run static-leaf 0000000001
@@ -121,6 +125,51 @@ run optimize 0000000001
 run direct-builtins 0000000001
 run direct-char 0000000001
 run dynamic-char 0000000001
+run shorter-code 0000000001
+for opt in -O1 -O2; do
+  ./mixcc "$opt" test-mix/shorter-code.c > "$tmp/test-program.mixal"
+  if ! awk '
+    !seen && /^\* [0-9]+: if \(input\[i\] ==/ { inside = 1; seen = 1; next }
+    inside && /^\* [0-9]+: ok = ok && value == 2;/ { found = 1; inside = 0 }
+    inside && / DIV / { divisions++ }
+    inside && / STZ VALUE$/ { zero = 1 }
+    END { exit !(found && divisions == 1 && !zero) }
+  ' "$tmp/test-program.mixal"; then
+    echo "shorter-code ($opt): expected one character load and no redundant initializer" >&2
+    exit 1
+  fi
+  if ! awk '
+    /^\* [0-9]+: if \(negative != -1\)/ { inside = 1; next }
+    inside && /^\* [0-9]+: ok =/ { found = 1; inside = 0 }
+    inside && / CMPA CM1$/ { compare = 1 }
+    inside && / (LDAN|STA TMPV|ENTA 1)$/ { extra = 1 }
+    END { exit !(found && compare && !extra) }
+  ' "$tmp/test-program.mixal"; then
+    echo "shorter-code ($opt): expected direct negative comparison" >&2
+    exit 1
+  fi
+  if ! awk '
+    /^\* [0-9]+: int decode\(char c\) \{/ { inside = 1; next }
+    inside && /^\* [0-9]+: } \/\/ decode$/ { found = 1; inside = 0 }
+    inside && / STJ TMPA$/ { leaf = 1 }
+    inside && / (ST5|ENT5) / { frame = 1 }
+    END { exit !(found && leaf && !frame) }
+  ' "$tmp/test-program.mixal"; then
+    echo "shorter-code ($opt): expected a leaf frame for exit" >&2
+    exit 1
+  fi
+  if ! awk '
+    /^\* [0-9]+: int normalize\(int code\) \{/ { inside = 1; next }
+    inside && /^\* [0-9]+: } \/\/ normalize$/ { found = 1; inside = 0 }
+    inside && / STA CODE$/ { argument = 1 }
+    inside && / LDA 1,6$/ { stack_argument = 1 }
+    inside && / ENTA [01]$/ { boolean = 1 }
+    END { exit !(found && argument && !stack_argument && !boolean) }
+  ' "$tmp/test-program.mixal"; then
+    echo "shorter-code ($opt): expected register argument and direct conditional branch" >&2
+    exit 1
+  fi
+done
 run compound-scalar 0000000001
 for opt in -O1 -O2; do
   ./mixcc "$opt" test-mix/compound-scalar.c > "$tmp/test-program.mixal"

@@ -1985,6 +1985,8 @@ static int64_t eval2(Node *node, char ***label) {
   case ND_CAST: {
     int64_t val = eval2(node->lhs, label);
 #ifdef MIX_TARGET
+    if (node->ty->kind == TY_BOOL)
+      return val != 0;
     if (node->ty->kind == TY_CHAR)
       return (uint64_t)val & 63;
 #endif
@@ -2885,6 +2887,25 @@ static Node *struct_ref(Node *node, Token *tok) {
 // Convert A++ to `(typeof A)((A += 1) - 1)`
 static Node *new_inc_dec(Node *node, Token *tok, int addend) {
   add_type(node);
+#ifdef MIX_TARGET
+  if (node->ty->kind == TY_BOOL) {
+    Obj *ptr = new_lvar("", pointer_to(node->ty));
+    Obj *old = new_lvar("", node->ty);
+    Node *save_ptr = new_binary(ND_ASSIGN, new_var_node(ptr, tok),
+                                new_unary(ND_ADDR, node, tok), tok);
+    Node *save_old = new_binary(ND_ASSIGN, new_var_node(old, tok),
+                                new_unary(ND_DEREF, new_var_node(ptr, tok), tok), tok);
+    Node *update = new_binary(ND_ASSIGN,
+                              new_unary(ND_DEREF, new_var_node(ptr, tok), tok),
+                              new_add(new_var_node(old, tok), new_num(addend, tok), tok),
+                              tok);
+    return new_binary(ND_COMMA, save_ptr,
+                      new_binary(ND_COMMA, save_old,
+                                 new_binary(ND_COMMA, update, new_var_node(old, tok), tok),
+                                 tok),
+                      tok);
+  }
+#endif
   return new_cast(new_add(to_assign(new_add(node, new_num(addend, tok), tok)),
                           new_num(-addend, tok), tok),
                   node->ty);
