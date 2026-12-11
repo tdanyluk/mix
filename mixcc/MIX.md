@@ -48,11 +48,12 @@ operation, storing the ten decimal digits of the magnitude in two words.
 `num` converts two words back to an integer, using the first word's sign
 and each byte modulo 10; overflow prints `MIX ERROR` and halts.
 
-For terminal input (device 19), the bundled emulator supplies one
-space-filled block at end of input, whether or not the last line ends in a
-newline. Reading again after that block reports an error. This is an emulator
-convention, not a standard MIX EOF indicator: `in` cannot distinguish EOF
-from an actual blank line.
+For terminal input (device 19), the bundled emulator splits lines longer than
+70 characters into consecutive blocks; the final short block is padded with
+spaces. It supplies one space-filled block at end of input, whether or not
+the last line ends in a newline. Reading again after that block reports an
+error. This is an emulator convention, not a standard MIX EOF indicator: `in`
+cannot distinguish EOF from an actual blank line.
 
 `#include <stdio.h>` provides a compiler-lowered `printf` subset. Its format
 must be a literal of at most 70 characters containing MIX characters and `%d`;
@@ -66,8 +67,8 @@ at compile time. The return value is the formatted character count.
 `scanf` is also lowered at compile time. Its literal format supports `%d`,
 whitespace, and MIX literal characters, with an `int *` for each conversion.
 Input whitespace is limited to MIX spaces.
-One terminal `IN` reads a line of at most 70 characters; unused input is
-discarded. Integers may have a leading `+` or `-`. The return value is the
+One terminal `IN` reads a block of at most 70 characters; unused input in
+that block is discarded. Integers may have a leading `+` or `-`. The return value is the
 number of assignments completed, and an out-of-range integer prints
 `MIX ERROR` and halts. At EOF, the emulator's blank block causes zero
 assignments; this is not standard `scanf` EOF handling.
@@ -87,8 +88,7 @@ The program prints `N=` as a prompt and `N**2=0000000144` as the result.
 MIX's character set has neither lowercase letters nor `^`. The example parses
 leading decimal digits without padding, stopping at the first non-digit. It
 does not validate input or check for overflow; use values from 0 to 32767.
-The emulator reads one 70-character terminal block and warns if it truncates
-a longer line.
+The emulator reads one 70-character terminal block at a time.
 
 The first three Project Euler solutions can be built and run with
 `./euler-1.sh`, `./euler-2.sh`, and `./euler-3.sh`. Their answers are
@@ -100,7 +100,7 @@ run it with `./euler-7.sh`.
 The [Euler 1 helper version](examples/euler-1-helper.c) uses a `print_int`
 function built from `chr` and `out`; run it with `./euler-1-helper.sh`. Like
 `chr`, this helper prints the magnitude, without a minus sign.
-The [io2.inc](examples/io2.inc) helpers provide signed integer input and
+The [io2.inc.c](examples/io2.inc.c) helpers provide signed integer input and
 output; `print_int` omits leading zeroes.
 The [recursive factorial example](examples/factorial.c) prints 10!; run it
 with `./factorial.sh`.
@@ -152,6 +152,7 @@ cannot be referenced outside the loop.
 Supported features include scalar variables, fixed-size arrays, pointers,
 function calls and recursion, local initializers, integer arithmetic and
 comparisons, `if`, `while`, `for`, `do`, `break`, `continue`, `goto`, and
+`switch` with integer cases, fallthrough, and GNU case ranges, and
 short-circuit logical expressions. `main` must take no arguments. The
 unsupported constructs include floating point, `short`,
 `long`, unsigned integers other than `unsigned char`, structs, unions,
@@ -160,6 +161,13 @@ function pointers, variadic functions, and global initializers. There is no
 standard C library or linker; called functions and global objects must be
 defined in the same source file, except for the MIX builtins. References to
 globals through a separate `extern` declaration are not supported.
+
+`#include <stdlib.h>` provides `exit(int)`, which halts immediately with its
+argument in the accumulator. Returning from `main` also halts with its return
+value in the accumulator; falling off the end returns zero. Other functions
+return normally. The bundled emulator uses the accumulator as its process exit
+status after `HLT` (on Unix, only the low eight bits are exposed). Assembly
+and simulation errors return a nonzero status.
 
 Signed `long long` occupies two words (ten bytes) and has a 60-bit magnitude.
 Its current support is limited to scalar values, assignment, addition,
@@ -174,7 +182,7 @@ with an error mentioning possible stack overflow; invalid pointers can also
 cause this error. The emulator exits with a nonzero status on such an error.
 On other MIX implementations, out-of-range address behavior
 may differ. Division by zero and unaligned word or device addresses print
-`MIX ERROR` on device 19 and halt. Device buffers must be large enough:
+`MIX ERROR` on device 19 and halt with status 1. Device buffers must be large enough:
 the compiler cannot check their size through a pointer.
 Zero-initialized storage is reserved with `ORIG`; this relies on the bundled
 emulator initializing memory to zero and is not portable to machines that do

@@ -345,6 +345,8 @@ struct State {
   std::vector<Word> mem = std::vector<Word>(4000);
   bool halt = false;
   bool terminal_eof_delivered = false;
+  std::string terminal_pending;
+  size_t terminal_offset = 0;
 };
 
 int get_m(const State& state, Word instr) {
@@ -545,18 +547,33 @@ void in(State& state, Word instr) {
   if ((device == KTerminalField && state.terminal_eof_delivered) ||
       (device != KTerminalField && std::cin.eof()))
     throw MixException("Could not read line.");
-  std::getline(std::cin, input_str);
-  if (std::cin.bad() || std::ferror(stdin))
-    throw MixException("Could not read line.");
-  if (std::cin.fail()) {
-    if (!std::cin.eof())
+  if (device == KTerminalField && state.terminal_offset < state.terminal_pending.size()) {
+    input_str = state.terminal_pending.substr(state.terminal_offset, max_size);
+    state.terminal_offset += input_str.size();
+    if (state.terminal_offset == state.terminal_pending.size()) {
+      state.terminal_pending.clear();
+      state.terminal_offset = 0;
+    }
+  } else {
+    std::getline(std::cin, input_str);
+    if (std::cin.bad() || std::ferror(stdin))
       throw MixException("Could not read line.");
-    if (device == KTerminalField)
-      state.terminal_eof_delivered = true;
-  }
-  if ((int)input_str.size() > max_size) {
-    std::cerr << "Warning: Truncating long line.\n";
-    input_str = input_str.substr(0, max_size);
+    if (std::cin.fail()) {
+      if (!std::cin.eof())
+        throw MixException("Could not read line.");
+      if (device == KTerminalField)
+        state.terminal_eof_delivered = true;
+    }
+    if (input_str.size() > static_cast<size_t>(max_size)) {
+      if (device == KTerminalField) {
+        state.terminal_pending = std::move(input_str);
+        state.terminal_offset = max_size;
+        input_str = state.terminal_pending.substr(0, max_size);
+      } else {
+        std::cerr << "Warning: Truncating long line.\n";
+        input_str.resize(max_size);
+      }
+    }
   }
   for (int i = 0; i < num_words; i++) {
     for (int j = 1; j <= 5; j++) {
@@ -1276,8 +1293,8 @@ int main(int argc, char** argv) {
     State state;
     state.mem = std::move(parser_state.mem);
     state.next_instr = parser_state.start_location;
-    return SimulateMix(state) ? 0 : 1;
+    return SimulateMix(state) ? state.rA().value() : 1;
   }
 
-  return 0;
+  return 1;
 }

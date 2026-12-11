@@ -1,6 +1,8 @@
 #include <mix.h>
+#include <stdlib.h>
 
 char buffer[TERM_BUF_CHARS];
+char output[TERM_BUF_CHARS];
 
 int numeric_code(char c)
 {
@@ -13,8 +15,8 @@ int numeric_code(char c)
     case 'b': return 4;
     case 'v': return 5;
     default: //TODO
-    buffer[0] = 'e';
-    out(buffer, TERM);
+    output[0] = 'e';
+    out(output, TERM);
     exit(1);
   }
 }
@@ -26,7 +28,7 @@ int dist(int from, int to)
 }
 
 int main(void) {
-  int prev = -1;
+  int prev = 0;
   int d = 0;
   for (;;) {
     in(buffer, TERM);
@@ -34,8 +36,8 @@ int main(void) {
     {
       if(buffer[i] == ' ')
       {
-        chr(d, buffer);
-        out(buffer, TERM);
+        chr(d, output);
+        out(output, TERM);
         return 0;
       }
       int curr = numeric_code(buffer[i]);
@@ -43,9 +45,10 @@ int main(void) {
       {
         d += dist(prev, curr);
       }
+      prev = curr;
     }
   }
-  buffer[0] = 'e';
-  out(buffer, TERM);
+  output[0] = 'e';
+  out(output, TERM);
   return 1;
 }

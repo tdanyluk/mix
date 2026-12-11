@@ -6,7 +6,7 @@ mkdir -p test-mix/tmp
 tmp=test-mix/tmp
 cleanup() {
   rm -f "$tmp/test-emulator" "$tmp/test-program.mixal" "$tmp/test-output" \
-    "$tmp/test-error" "$tmp/test-expected"
+    "$tmp/test-error" "$tmp/test-expected" "$tmp/test-actual"
 }
 trap cleanup 0
 ${CXX:-c++} -std=c++17 -O2 ../mix.cc -o "$tmp/test-emulator"
@@ -39,6 +39,8 @@ run() {
   input=${3-"A MIX TEST"}
   source=${4-"test-mix/$name.c"}
   run_timeout=${5-10}
+  expected_status=${6-0}
+  [ "$expected" != 'MIX ERROR' ] || expected_status=1
   for opt in default -O1 -O2; do
     if [ "$opt" = default ]; then
       ./mixcc "$source" > "$tmp/test-program.mixal"
@@ -46,8 +48,14 @@ run() {
       ./mixcc "$opt" "$source" > "$tmp/test-program.mixal"
     fi
     check_image
+    status=0
     printf '%s\n' "$input" |
-      timeout "$run_timeout" "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error"
+      timeout "$run_timeout" "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error" || status=$?
+    if [ "$status" -ne "$expected_status" ]; then
+      echo "$name ($opt): expected exit status $expected_status, got $status" >&2
+      cat "$tmp/test-error" >&2
+      exit 1
+    fi
     if [ -s "$tmp/test-error" ]; then
       cat "$tmp/test-error" >&2
       exit 1
@@ -300,6 +308,56 @@ if ! awk '
   exit 1
 fi
 run flow 0000000001
+run switch 0000000001
+reject exit-invalid 'exit must be declared as void (int)'
+for opt in default -O1 -O2; do
+  for source in termination termination-recursive; do
+    if [ "$opt" = default ]; then
+      ./mixcc "test-mix/$source.c" > "$tmp/test-program.mixal"
+    else
+      ./mixcc "$opt" "test-mix/$source.c" > "$tmp/test-program.mixal"
+    fi
+    check_image
+    if [ "$source" = termination ]; then
+      cases='A:42 B:255 C:0 D:44 E:7 F:0 G:9 X:0'
+    else
+      cases='X:42'
+    fi
+    for pair in $cases; do
+      input=${pair%:*}
+      expected_status=${pair#*:}
+      status=0
+      printf '%s\n' "$input" |
+        "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error" || status=$?
+      if [ "$status" -ne "$expected_status" ] || [ -s "$tmp/test-output" ] || [ -s "$tmp/test-error" ]; then
+        echo "$source ($opt, $input): expected status $expected_status, got $status" >&2
+        cat "$tmp/test-error" >&2
+        exit 1
+      fi
+    done
+  done
+done
+for opt in default -O1 -O2; do
+  if [ "$opt" = default ]; then
+    ./mixcc examples/aoc2026_2.c > "$tmp/test-program.mixal"
+  else
+    ./mixcc "$opt" examples/aoc2026_2.c > "$tmp/test-program.mixal"
+  fi
+  printf '0000003958\n' > "$tmp/test-expected"
+  "$tmp/test-emulator" "$tmp/test-program.mixal" < examples/aoc2026_2.in > "$tmp/test-output" 2> "$tmp/test-error"
+  if [ -s "$tmp/test-error" ] || ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+    echo "aoc2026_2 ($opt): incorrect result" >&2
+    cat "$tmp/test-error" >&2
+    exit 1
+  fi
+done
+run aoc2026_2 E rx examples/aoc2026_2.c 10 1
+printf '        BAD\n' > "$tmp/test-program.mixal"
+if "$tmp/test-emulator" "$tmp/test-program.mixal" > "$tmp/test-output" 2> "$tmp/test-error" ||
+   [ ! -s "$tmp/test-error" ]; then
+  echo "invalid MIXAL: expected a parser error and nonzero status" >&2
+  exit 1
+fi
 run constant-loop 0000000001
 ./mixcc -O1 test-mix/constant-loop.c > "$tmp/test-program.mixal"
 if ! awk '
@@ -352,6 +410,41 @@ for opt in default -O1; do
   fi
 done
 run io 'B MIX TEST'
+seventy_a=$(printf '%070d' 0 | tr 0 A)
+seventy_b=$(printf '%070d' 0 | tr 0 B)
+for opt in default -O1 -O2; do
+  if [ "$opt" = default ]; then
+    ./mixcc test-mix/terminal-blocks.c > "$tmp/test-program.mixal"
+  else
+    ./mixcc "$opt" test-mix/terminal-blocks.c > "$tmp/test-program.mixal"
+  fi
+  for scenario in partial exact continuation next-line; do
+    case "$scenario" in
+      partial)
+        printf '%sB' "$seventy_a" > "$tmp/test-expected"
+        printf '%s\nB\n\n' "$seventy_a" > "$tmp/test-output"
+        ;;
+      exact)
+        printf '%s%s' "$seventy_a" "$seventy_b" > "$tmp/test-expected"
+        printf '%s\n%s\n\n' "$seventy_a" "$seventy_b" > "$tmp/test-output"
+        ;;
+      continuation)
+        printf '%s%sC\n' "$seventy_a" "$seventy_b" > "$tmp/test-expected"
+        printf '%s\n%s\nC\n' "$seventy_a" "$seventy_b" > "$tmp/test-output"
+        ;;
+      next-line)
+        printf '%sB\nC\n' "$seventy_a" > "$tmp/test-expected"
+        printf '%s\nB\nC\n' "$seventy_a" > "$tmp/test-output"
+        ;;
+    esac
+    "$tmp/test-emulator" "$tmp/test-program.mixal" < "$tmp/test-expected" > "$tmp/test-actual" 2> "$tmp/test-error"
+    if [ -s "$tmp/test-error" ] || ! cmp -s "$tmp/test-output" "$tmp/test-actual"; then
+      echo "terminal-blocks ($opt, $scenario): incorrect input blocks" >&2
+      cat "$tmp/test-error" >&2
+      exit 1
+    fi
+  done
+done
 for opt in default -O1; do
   for source in terminal-eof terminal-eof-repeat stdio-scan-eof; do
     if [ "$opt" = default ]; then
@@ -504,7 +597,7 @@ run simple-square 0000000144
 instructions=$(awk '/^\* BEGIN PROGRAM CODE$/ { inside = 1; next }
   /^LIMIT |^ *END / { inside = 0 }
   inside && $1 !~ /^\*/ && $2 != "EQU" { count++ } END { print count }' "$tmp/test-program.mixal")
-if [ "$instructions" -gt 11 ] ||
+if [ "$instructions" -gt 12 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q ' ENTA 12$' "$tmp/test-program.mixal" ||
    grep -q '^C12 *CON 12$' "$tmp/test-program.mixal" ||
@@ -534,7 +627,7 @@ run square-stdio 'N=
 N**2=0000000144' 12 examples/square-stdio.c
 run square-stdio 'N=
 N**2=0000000144' -12 examples/square-stdio.c
-run square-stdio 'N=' X examples/square-stdio.c
+run square-stdio 'N=' X examples/square-stdio.c 10 1
 ./mixcc -O1 examples/square-stdio.c > "$tmp/test-program.mixal"
 if grep -Eq '^(PWORD|PNUM) ' "$tmp/test-program.mixal"; then
   echo "square-stdio: aligned single-number output should not need formatting helpers" >&2

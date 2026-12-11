@@ -1,4 +1,4 @@
-#include "../examples/io2.inc"
+#include "../examples/io2.inc.c"
 
 int main(void) {
   print_int(0);

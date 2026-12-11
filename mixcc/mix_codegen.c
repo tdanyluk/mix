@@ -1089,6 +1089,16 @@ static void call(Node *node, bool discard_result) {
     error_tok(node->tok, "indirect calls are not supported on MIX");
   Obj *fn = node->lhs->var;
   Node *a = node->args;
+  if (!strcmp(fn->name, "exit")) {
+    Type *p = fn->ty->params;
+    if (fn->is_definition || fn->ty->is_variadic ||
+        fn->ty->return_ty->kind != TY_VOID || !p || p->kind != TY_INT ||
+        p->is_unsigned || p->next || !a || a->next)
+      error_tok(node->tok, "exit must be declared as void (int) and called with one argument");
+    expr(a);
+    emit("        HLT");
+    return;
+  }
   if (!strcmp(fn->name, "printf")) {
     Type *p = fn->ty->params;
     if (fn->is_definition || !fn->ty->is_variadic ||
@@ -2181,6 +2191,7 @@ static bool unroll_safe(Node *node, bool *specialized) {
     add_type(node);
     if (node->kind == ND_FUNCALL || node->kind == ND_ADDR ||
         node->kind == ND_FOR || node->kind == ND_DO ||
+        node->kind == ND_SWITCH || node->kind == ND_CASE ||
         node->kind == ND_GOTO || node->kind == ND_LABEL ||
         node->kind == ND_RETURN || node->kind == ND_STMT_EXPR ||
         node->kind == ND_CAS || node->kind == ND_EXCH)
@@ -2519,6 +2530,7 @@ static void scoped_stmt(Node *node, char *kind) {
 static void stmt(Node *node) {
   if (node->kind == ND_EXPR_STMT || node->kind == ND_RETURN ||
       node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO ||
+      node->kind == ND_SWITCH || node->kind == ND_CASE ||
       node->kind == ND_GOTO || node->kind == ND_LABEL) {
     source_comment(code, node->tok);
     if ((node->kind == ND_IF || node->kind == ND_FOR || node->kind == ND_DO) &&
@@ -2540,12 +2552,10 @@ static void stmt(Node *node) {
     return;
   case ND_RETURN:
     if (static_frame) {
-      Node *value = node->lhs;
-      while (value && value->kind == ND_CAST && value->ty->kind == TY_INT &&
-             value->lhs->ty->kind == TY_INT)
-        value = value->lhs;
-      if (node->lhs && (!value || value->kind != ND_NUM || value->val != 0))
+      if (node->lhs)
         expr(node->lhs);
+      else
+        emit("        ENTA 0");
       emit("        HLT");
     } else {
       if (node->lhs)
@@ -2554,6 +2564,35 @@ static void stmt(Node *node) {
         emit("        ENTA 0");
       emit("        JMP L%d", return_label);
     }
+    return;
+  case ND_SWITCH: {
+    add_type(node->cond);
+    if (node->cond->ty->kind != TY_INT && node->cond->ty->kind != TY_CHAR)
+      error_tok(node->tok, "switch requires a one-word signed integer on MIX");
+    check_type(node->cond->ty, node->tok);
+    expr(node->cond);
+    for (Node *c = node->case_next; c; c = c->case_next) {
+      if (c->begin == c->end) {
+        emit("        CMPA %s", constant(c->begin));
+        emit("        JE L%d", named_label(c->label));
+      } else {
+        int next = label();
+        emit("        CMPA %s", constant(c->begin));
+        emit("        JL L%d", next);
+        emit("        CMPA %s", constant(c->end));
+        emit("        JLE L%d", named_label(c->label));
+        emit("L%d     NOP", next);
+      }
+    }
+    emit("        JMP L%d", named_label(node->default_case ?
+                                        node->default_case->label : node->brk_label));
+    scoped_stmt(node->then, "switch");
+    emit("L%d     NOP", named_label(node->brk_label));
+    return;
+  }
+  case ND_CASE:
+    emit("L%d     NOP", named_label(node->label));
+    stmt(node->lhs);
     return;
   case ND_IF: {
     if (optimize && wide_divmod_if(node))
@@ -2770,8 +2809,10 @@ static void function(Obj *fn) {
     Node *last = fn->body->body;
     while (last && last->next)
       last = last->next;
-    if (!last || last->kind != ND_RETURN)
+    if (!last || last->kind != ND_RETURN) {
+      emit("        ENTA 0");
       emit("        HLT");
+    }
     block_end_comment(fn->body, fn->name);
     static_frame = false;
     return;
@@ -3065,6 +3106,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   scan_helpers();
   if (!optimize || need_fail) {
     emit("FAIL    OUT MESSAGE(19)");
+    emit("        ENTA 1");
     emit("        HLT");
   }
   if (fclose(code))
