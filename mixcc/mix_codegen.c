@@ -1786,6 +1786,35 @@ static bool constant_pointer_step(Node *node, long *change) {
   return true;
 }
 
+// Matches a word pointer variable plus a constant element offset.
+static bool simple_pointer(Node *node, Obj **var, long *offset) {
+  node = strip_address_casts(node);
+  *offset = 0;
+  if ((node->kind == ND_ADD || node->kind == ND_SUB) && word_value(node->ty)) {
+    long step;
+    if (!constant_pointer_step(node->rhs, &step))
+      return false;
+    *offset = node->kind == ND_ADD ? step : -step;
+    node = strip_address_casts(node->lhs);
+  }
+  if (node->kind != ND_VAR || node->ty->kind != TY_PTR || !word_value(node->ty))
+    return false;
+  *var = node->var;
+  return true;
+}
+
+// Matches a one-word load through a simple word pointer.
+static bool pointer_deref(Node *node, Obj **var, long *offset) {
+  return node->kind == ND_DEREF &&
+         (node->ty->kind == TY_INT || node->ty->kind == TY_PTR) &&
+         simple_pointer(node->lhs, var, offset);
+}
+
+static char *load_pointer(Obj *var, long offset, Token *tok) {
+  emit("        LD1 %s", object_operand(var, tok, 0));
+  return format("%ld,1", offset);
+}
+
 static bool constant_compound_update(Node *node) {
   Node *target;
   long change;
@@ -1964,6 +1993,14 @@ static void expr(Node *node) {
     return;
   case ND_VAR:
   case ND_DEREF:
+    if (optimize) {
+      Obj *pointer;
+      long offset;
+      if (pointer_deref(node, &pointer, &offset)) {
+        emit("        LDA %s", load_pointer(pointer, offset, node->tok));
+        return;
+      }
+    }
     if (optimize && (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
       Obj *array;
       Node *index;
@@ -2028,6 +2065,15 @@ static void expr(Node *node) {
                         object_operand(array, node->tok, offset) :
                         indexed_int_address(array, index, node->tok);
         emit("        STA %s", operand);
+        return;
+      }
+    }
+    if (optimize && (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
+      Obj *pointer;
+      long offset;
+      if (pointer_deref(node->lhs, &pointer, &offset) && simple_int_value(node->rhs)) {
+        expr(node->rhs);
+        emit("        STA %s", load_pointer(pointer, offset, node->tok));
         return;
       }
     }
@@ -2238,15 +2284,22 @@ static void expr(Node *node) {
     Node *index;
     Obj *variable;
     int offset;
-    if (int_array_index(rhs, &array, &index) &&
-        (constant_int_index(array, index, &offset) ||
-         int_index_parts(array, index, &variable, &offset))) {
+    Obj *pointer_var;
+    long pointer_offset;
+    bool through_pointer = pointer_deref(rhs, &pointer_var, &pointer_offset) &&
+                           rhs->ty->kind == TY_INT && !rhs->ty->is_unsigned;
+    if (through_pointer ||
+        (int_array_index(rhs, &array, &index) &&
+         (constant_int_index(array, index, &offset) ||
+          int_index_parts(array, index, &variable, &offset)))) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(rhs->ty, rhs->tok);
       expr(node->lhs);
       int constant_index;
-      char *operand = constant_int_index(array, index, &constant_index) ?
+      char *operand = through_pointer ?
+                      load_pointer(pointer_var, pointer_offset, rhs->tok) :
+                      constant_int_index(array, index, &constant_index) ?
                       object_operand(array, rhs->tok, constant_index) :
                       indexed_int_address(array, index, rhs->tok);
       switch (node->kind) {
@@ -2578,14 +2631,22 @@ static void branch_condition(Node *node, int target, bool when_true) {
     Obj *variable;
     Node *index;
     int offset;
-    if (int_array_index(rhs, &array, &index) &&
-        (constant_int_index(array, index, &offset) ||
-         int_index_parts(array, index, &variable, &offset))) {
+    Obj *pointer_var;
+    long pointer_offset;
+    bool through_pointer = pointer_deref(rhs, &pointer_var, &pointer_offset) &&
+                           rhs->ty->kind == TY_INT && !rhs->ty->is_unsigned &&
+                           !lhs->ty->is_unsigned;
+    if (through_pointer ||
+        (int_array_index(rhs, &array, &index) &&
+         (constant_int_index(array, index, &offset) ||
+          int_index_parts(array, index, &variable, &offset)))) {
       for (Node *operand = node->rhs; operand != rhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(rhs->ty, rhs->tok);
       expr(node->lhs);
-      char *operand = constant_int_index(array, index, &offset) ?
+      char *operand = through_pointer ?
+                      load_pointer(pointer_var, pointer_offset, rhs->tok) :
+                      constant_int_index(array, index, &offset) ?
                       object_operand(array, rhs->tok, offset) :
                       indexed_int_address(array, index, rhs->tok);
       char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
