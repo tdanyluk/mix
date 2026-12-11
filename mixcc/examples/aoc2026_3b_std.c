@@ -1,0 +1,90 @@
+#include <stdbool.h>
+#include <stdio.h>
+
+#define ROWS 141
+#define COLS 141
+#define TREES 1244
+
+int tree_cols[TREES];
+int *rows[ROWS + 1];
+
+bool has_point(int r, int c) {
+  if (r >= ROWS || c >= COLS)
+    return false;
+
+  int *pCol = rows[r];
+  int *end = rows[r + 1];
+  for (; pCol != end; pCol++) {
+    if (*pCol == c)
+      return true;
+  }
+  return false;
+}
+
+int main(void) {
+  int row = 0;
+  int col = 0;
+  int tci = 0;
+  int ch;
+  rows[0] = &tree_cols[0];
+  while ((ch = getchar()) != EOF) {
+    if (ch == '\n') {
+      if (row >= ROWS || col != COLS) {
+        fputs("Invalid input row\n", stderr);
+        return 1;
+      }
+      rows[++row] = &tree_cols[tci];
+      col = 0;
+      continue;
+    }
+    if (row >= ROWS || col >= COLS || (ch != '.' && ch != '#')) {
+      fputs("Invalid input grid\n", stderr);
+      return 1;
+    }
+    if (ch == '#') {
+      if (tci == TREES) {
+        fputs("Too many trees\n", stderr);
+        return 1;
+      }
+      tree_cols[tci++] = col;
+    }
+    col++;
+  }
+  if (ferror(stdin)) {
+    perror("Reading input");
+    return 1;
+  }
+  if (col) {
+    if (row >= ROWS || col != COLS) {
+      fputs("Invalid input row\n", stderr);
+      return 1;
+    }
+    rows[++row] = &tree_cols[tci];
+  }
+  if (row != ROWS) {
+    fputs("Invalid input row count\n", stderr);
+    return 1;
+  }
+
+  int squares = 0;
+  for (row = 0; row < ROWS; row++) {
+    int *begin = rows[row];
+    int *end = rows[row + 1];
+    for (int *pCol = begin; pCol != end; pCol++) {
+      col = *pCol;
+      for (int right_step = 1; right_step < COLS - col; right_step++) {
+        for (int down_step = 0; down_step < ROWS - row; down_step++) {
+          if (has_point(row + down_step, col + right_step) &&
+              has_point(row + right_step, col - down_step) &&
+              has_point(row + down_step + right_step,
+                        col + right_step - down_step)) {
+            squares++;
+          }
+        }
+      }
+    }
+  }
+
+  printf("%010d\n", squares);
+  return 0;
+}
