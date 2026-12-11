@@ -96,13 +96,16 @@ run function-pointer-extra 0000000001
 run pointer-opt 0000000001
 run pointer-update-alias 0000000001
 run word-pointers 0000000001
+run register-loops 0000737557
+run register-calls 0549922795
+run register-sharing 0123020151
 for opt in -O1 -O2; do
   ./mixcc "$opt" test-mix/pointer-opt.c > "$tmp/test-program.mixal"
   if ! awk '
     /^\* [0-9]+: int walk\(/ { inside = 1; next }
     inside && /^\* [0-9]+: } \/\/ walk$/ { found = 1; inside = 0 }
-    inside && / CMPA / { compare = 1 }
-    inside && / INCA 1$/ { increment = 1 }
+    inside && / CMP[A1-6] / { compare = 1 }
+    inside && / INC[A1-6] 1$/ { increment = 1 }
     inside && / (DIV|MUL|DEC6|INC6) / { extra = 1 }
     END { exit !(found && compare && increment && !extra) }
   ' "$tmp/test-program.mixal"; then
@@ -277,8 +280,8 @@ fi
 if ! awk '
   /^\* [0-9]+: if \(values\[j \+ 1\] <= values\[j\]\)/ { inside = 1; next }
   inside && /^\* [0-9]+:/ { found = 1; inside = 0 }
-  inside && / LDA VALUES\+1,1$/ { load = 1 }
-  inside && / CMPA VALUES,1$/ { compare = 1 }
+  inside && / LDA VALUES\+1,[1-6]$/ { load = 1 }
+  inside && / CMPA VALUES,[1-6]$/ { compare = 1 }
   inside && / DIV / { division = 1 }
   END { exit !(found && load && compare && !division) }
 ' "$tmp/test-program.mixal"; then
@@ -294,8 +297,8 @@ fi
 if ! awk '
   /^\* [0-9]+: } \/\/ for$/ { loop = 1; next }
   loop && /^\* [0-9]+:/ { found = 1; loop = 0 }
-  loop && / INCA 1$/ { increment = 1 }
-  loop && / (DIV|DECA) | INCA -1$/ { extra = 1 }
+  loop && / INC[A1-6] 1$/ { increment = 1 }
+  loop && / (DIV|DECA) | INC[A1-6] -1$/ { extra = 1 }
   END { exit !(found && increment && !extra) }
 ' "$tmp/test-program.mixal"; then
   echo "postfix: loop update was not optimized" >&2

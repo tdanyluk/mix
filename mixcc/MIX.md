@@ -174,7 +174,18 @@ Unused compiler-generated static temporaries do not reserve storage.
 After code generation, `-O1` optimizes each function's MIXAL using register
 liveness: it removes dead register loads and stores that are overwritten
 before being read, reuses register contents, merges stack pointer adjustments,
-and simplifies jumps.
+and simplifies jumps. It then keeps eligible locals in index registers 1-5 for
+the whole function, keeping each assignment only if it makes the function
+shorter. Eligible locals are word pointers (always valid index values) and `int`
+locals that are only assigned constants from -4000 through 4000 or changed by
+loop increments that the loop condition bounds by such a constant. Locals that
+are never live at the same time can share a register. A register is used only
+if the function and everything it calls leave it alone; `rI5` is used only in
+a `main` that never returns to a caller, since other code relies on it as the
+frame pointer. Recursive functions and locals whose address is taken are not
+eligible. The scratch word `TMPI` holds values moved into index registers.
+With `-O2`, eligible two-iteration loops with constant bounds are unrolled, specializing
+array accesses by their loop index. Loops with calls, indirect accesses, or
 control transfers retain their normal form. If unrolling would make the
 program image too large, the compiler retries without unrolling.
 An unrolled loop's local index does not require storage or updates when it

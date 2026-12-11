@@ -55,6 +55,7 @@ static bool need_tmpa;
 static bool need_tmpv;
 static bool need_tmpr;
 static bool need_tmpw;
+static bool need_tmpi;
 static bool need_format_buffer;
 static bool need_print_word;
 static bool need_print_number;
@@ -246,7 +247,7 @@ static void name_object(Obj *v) {
     upper[i] = toupper((unsigned char)upper[i]);
   }
   char *reserved[] = {"START", "BOOT", "FAIL", "LIMIT", "MESSAGE", "MFRAME",
-                      "TMPA", "TMPV", "TMPR", "TMPW", "PBUF", "PPUT",
+                      "TMPA", "TMPV", "TMPR", "TMPW", "TMPI", "PBUF", "PPUT",
                       "PBYTE", "PCHAR", "PPRET", "PWORD", "PWRET", "PWVAL",
                       "PNUM", "PNRET", "PNVAL", "PNHIGH", "PNLOW", "SGET",
                       "SBYTE", "SGRET", "SNUM", "SNRET", "SVAL", "SDIG",
@@ -3525,6 +3526,130 @@ static void function(Obj *fn) {
   block_end_comment(fn->body, fn->name);
 }
 
+// Index registers hold a sign and two bytes, so an integer can live in one
+// only if its value is known to stay small. These checks accept a local
+// int whose only writes are small constants and loop increments that the
+// loop condition bounds by a small constant.
+#define SMALL_LIMIT 4000
+
+static bool small_literal(Node *node) {
+  long value;
+  return integer_literal(node, &value) && value >= -SMALL_LIMIT && value <= SMALL_LIMIT;
+}
+
+static bool has_jump_labels(Node *node) {
+  if (!node)
+    return false;
+  if (node->kind == ND_LABEL || node->kind == ND_CASE)
+    return true;
+  return has_jump_labels(node->next) || has_jump_labels(node->lhs) ||
+         has_jump_labels(node->rhs) || has_jump_labels(node->cond) ||
+         has_jump_labels(node->then) || has_jump_labels(node->els) ||
+         has_jump_labels(node->init) || has_jump_labels(node->inc) ||
+         has_jump_labels(node->body);
+}
+
+// Recognizes a loop increment that adds a constant to v.
+static bool loop_step(Node *inc, Obj *v, long *step) {
+  add_type(inc);
+  Node *node = integer_operand(inc);
+  if (node->kind == ND_ADD) {
+    Node *back = node->rhs;
+    while (back->kind == ND_CAST)
+      back = back->lhs;
+    if (back->kind == ND_NUM && (back->val == 1 || back->val == -1))
+      node = integer_operand(node->lhs);
+  }
+  Node *target;
+  if (constant_compound_parts(node, &target, step))
+    return target->kind == ND_VAR && target->var == v;
+  if (node->kind == ND_ASSIGN && node->lhs->kind == ND_VAR && node->lhs->var == v) {
+    Node *sum = integer_operand(node->rhs);
+    Node *base = (sum->kind == ND_ADD || sum->kind == ND_SUB) ? integer_operand(sum->lhs) : NULL;
+    if (base && base->kind == ND_VAR && base->var == v && integer_literal(sum->rhs, step)) {
+      if (sum->kind == ND_SUB)
+        *step = -*step;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether the loop condition stops v before it passes a small constant.
+static bool loop_bound(Node *cond, Obj *v, long step) {
+  if (!cond)
+    return false;
+  add_type(cond);
+  if (cond->kind != ND_LT && cond->kind != ND_LE)
+    return false;
+  Node *lhs = integer_operand(cond->lhs), *rhs = integer_operand(cond->rhs);
+  if (lhs->ty->kind != TY_INT || lhs->ty->is_unsigned ||
+      rhs->ty->kind != TY_INT || rhs->ty->is_unsigned)
+    return false;
+  if (step > 0)
+    return lhs->kind == ND_VAR && lhs->var == v && small_literal(rhs);
+  return rhs->kind == ND_VAR && rhs->var == v && small_literal(lhs);
+}
+
+static bool small_writes(Node *node, Obj *v) {
+  if (!node)
+    return true;
+  if (node->kind == ND_FOR) {
+    long step;
+    bool bounded = node->inc && loop_step(node->inc, v, &step) && step != 0 &&
+                   step >= -64 && step <= 64 && loop_bound(node->cond, v, step) &&
+                   !has_jump_labels(node->then);
+    return small_writes(node->init, v) && small_writes(node->cond, v) &&
+           (bounded || small_writes(node->inc, v)) && small_writes(node->then, v) &&
+           small_writes(node->next, v);
+  }
+  if (node->kind == ND_ADDR && node->lhs->kind == ND_VAR && node->lhs->var == v)
+    return false;
+  if (node->kind == ND_ASSIGN && node->lhs->kind == ND_VAR && node->lhs->var == v &&
+      !small_literal(node->rhs))
+    return false;
+  return small_writes(node->next, v) && small_writes(node->lhs, v) &&
+         small_writes(node->rhs, v) && small_writes(node->cond, v) &&
+         small_writes(node->then, v) && small_writes(node->els, v) &&
+         small_writes(node->init, v) && small_writes(node->inc, v) &&
+         small_writes(node->body, v) && small_writes(node->args, v);
+}
+
+static bool is_parameter(Obj *fn, Obj *v) {
+  for (Obj *p = fn->params; p; p = p->next)
+    if (p == v)
+      return true;
+  return false;
+}
+
+// Operands of the locals of fn that may be kept in an index register.
+static void register_candidates(Obj *fn, MixFunction *out) {
+  out->ncandidates = 0;
+  out->candidates = NULL;
+  int cap = 0;
+  for (Obj *v = fn->locals; v; v = v->next) {
+    if (v == fn->alloca_bottom)
+      continue;
+    bool pointer = v->ty->kind == TY_PTR && word_value(v->ty);
+    bool small = v->ty->kind == TY_INT && !v->ty->is_unsigned &&
+                 !is_parameter(fn, v) && small_writes(fn->body, v);
+    if (!pointer && !small)
+      continue;
+    char *operand;
+    if (v->mix_static_local)
+      operand = object_label(v);
+    else if (!is_parameter(fn, v) && v->offset < 0)
+      operand = format("%d,5", v->offset);
+    else
+      continue;
+    if (out->ncandidates == cap) {
+      cap = cap ? cap * 2 : 8;
+      out->candidates = realloc(out->candidates, sizeof(char *) * cap);
+    }
+    out->candidates[out->ncandidates++] = operand;
+  }
+}
+
 static void format_helpers(void) {
   if (!need_print_word && !need_print_number)
     return;
@@ -3687,7 +3812,7 @@ static void reset_codegen(void) {
   last_source_line = source_position = NULL;
   source_file = NULL;
   source_line_number = 0;
-  need_fail = need_tmpa = need_tmpv = need_tmpr = need_tmpw = false;
+  need_fail = need_tmpa = need_tmpv = need_tmpr = need_tmpw = need_tmpi = false;
   need_format_buffer = need_print_word = need_print_number = false;
   need_scan_get = need_scan_number = need_scan_count = false;
   free(last_store);
@@ -3734,6 +3859,9 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
       function(fn);
       MixFunction *mf = &mix_functions[functions++];
       mf->entry = direct ? "START" : object_label(fn);
+      mf->keeps_i5 = direct;
+      if (optimize)
+        register_candidates(fn, mf);
     }
   fflush(code);
   starts[functions] = ftell(code);
@@ -3766,6 +3894,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     body = optimized;
     len = optimized_len;
     code_words = mix_count_words(body);
+    need_tmpi = uses_symbol(body, "TMPI");
   }
 
   for (Obj *fn = program; fn; fn = fn->next)
@@ -3778,7 +3907,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   int startup_words = needs_startup ? (direct_main ? 2 : 4) : 0;
   int image_words = code_words + startup_words + static_local_words +
                     (!optimize || need_tmpa) + (!optimize || need_tmpv) +
-                    (!optimize || need_tmpr) + need_tmpw +
+                    (!optimize || need_tmpr) + need_tmpw + need_tmpi +
                     14 * need_format_buffer +
                     2 * (need_print_word || need_print_number) +
                     2 * need_print_word + 4 * need_print_number +
@@ -3817,6 +3946,8 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     fprintf(out, "TMPR    CON 0\n");
   if (need_tmpw)
     fprintf(out, "TMPW    CON 0\n");
+  if (need_tmpi)
+    fprintf(out, "TMPI    CON 0\n");
   if (need_format_buffer)
     fprintf(out, "PBUF    ORIG *+14\n");
   if (need_print_word || need_print_number)
