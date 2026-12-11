@@ -1,0 +1,10 @@
+If:
+  PathMatch: (examples|test-mix)/[^/]+\.c
+CompileFlags:
+  Add: [-I../mix-include]
+
+---
+If:
+  PathMatch: mix-include/.*\.h
+CompileFlags:
+  Add: [-x, c]
