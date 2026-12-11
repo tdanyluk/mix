@@ -89,6 +89,7 @@ run bool '0000000001 0000000000
 0000000001'
 run bool-ops 0000000001
 run bool-packed 0000000001
+run bool-wide 0000000001
 run functions 0000000001
 run parameter-slots 0000000001
 run static-leaf 0000000001

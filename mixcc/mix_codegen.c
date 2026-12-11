@@ -2057,7 +2057,8 @@ static void expr_discard(Node *node) {
 static Node *wide_comparison_operand(Node *node) {
   while (node->kind == ND_CAST &&
          (node->ty->kind == TY_LONG || node->ty->kind == TY_INT) &&
-         (node->lhs->ty->kind == TY_LONG || node->lhs->ty->kind == TY_INT)) {
+         (node->lhs->ty->kind == TY_LONG || node->lhs->ty->kind == TY_INT ||
+          node->lhs->ty->kind == TY_BOOL)) {
     check_type(node->ty, node->tok);
     check_type(node->lhs->ty, node->lhs->tok);
     node = node->lhs;
@@ -2070,7 +2071,8 @@ static bool wide_comparison_simple(Node *node) {
     return wide_comparison_operand(node->lhs)->kind == ND_NUM;
   return node->kind == ND_NUM ||
          (node->kind == ND_VAR && (node->ty->kind == TY_LONG ||
-                                   node->ty->kind == TY_INT));
+                                   node->ty->kind == TY_INT ||
+                                   node->ty->kind == TY_BOOL));
 }
 
 static void branch_condition(Node *node, int target, bool when_true) {
@@ -2148,6 +2150,15 @@ static void branch_condition(Node *node, int target, bool when_true) {
         return;
       }
       wide_expr(value);
+      if (!is_literal && rhs->ty->kind == TY_BOOL) {
+        emit("        STA TMPA");
+        emit("        STX TMPV");
+        emit("        LDA %s(1:1)", low);
+        emit("        STA TMPR");
+        emit("        LDA TMPA");
+        emit("        LDX TMPV");
+        low = "TMPR";
+      }
       char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
                    node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
                    node->kind == ND_LT ? (reversed ? (when_true ? "JG" : "JLE") :

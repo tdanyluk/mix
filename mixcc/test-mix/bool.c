@@ -20,7 +20,8 @@ int main(void) {
   bool flags[3] = {false, 17, -2};
   bool constant_size[(_Bool)99];
   int ok = sizeof(bool) == sizeof(char) && sizeof(bool) == 1 &&
-           sizeof(flags) == 3 && sizeof(constant_size) == 1;
+           sizeof(flags) == 3 && sizeof(constant_size) == 1 &&
+           sizeof(+global) == sizeof(int) && sizeof(+(char)1) == sizeof(int);
   ok = ok && flags[0] == 0 && flags[1] == 1 && flags[2] == 1;
   ok = ok && flags[1] + flags[1] + flags[1] == 3;
   ok = ok && ((_Bool)0 == 0) && ((_Bool)-1 == 1) && ((_Bool)64 == 1);
