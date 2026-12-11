@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 
 #define ROWS 141
 #define COLS 141
@@ -25,30 +26,40 @@ int main(void) {
   int row = 0;
   int col = 0;
   int tci = 0;
-  int ch;
+  char buffer[70];
   rows[0] = &tree_cols[0];
-  while ((ch = getchar()) != EOF) {
-    if (ch == '\n') {
-      if (row >= ROWS || col != COLS) {
-        fputs("Invalid input row\n", stderr);
+  for (;;) {
+    memset(buffer, 0xff, sizeof(buffer));
+    if (!fgets(buffer, sizeof(buffer), stdin))
+      break;
+    // Locate the terminator even if the input contains an embedded NUL.
+    size_t length = sizeof(buffer) - 1;
+    while ((unsigned char)buffer[length] == (unsigned char)0xff)
+      length--;
+    for (size_t i = 0; i < length; i++) {
+      char ch = buffer[i];
+      if (ch == '\n') {
+        if (row >= ROWS || col != COLS) {
+          fputs("Invalid input row\n", stderr);
+          return 1;
+        }
+        rows[++row] = &tree_cols[tci];
+        col = 0;
+        continue;
+      }
+      if (row >= ROWS || col >= COLS || (ch != '.' && ch != '#')) {
+        fputs("Invalid input grid\n", stderr);
         return 1;
       }
-      rows[++row] = &tree_cols[tci];
-      col = 0;
-      continue;
-    }
-    if (row >= ROWS || col >= COLS || (ch != '.' && ch != '#')) {
-      fputs("Invalid input grid\n", stderr);
-      return 1;
-    }
-    if (ch == '#') {
-      if (tci == TREES) {
-        fputs("Too many trees\n", stderr);
-        return 1;
+      if (ch == '#') {
+        if (tci == TREES) {
+          fputs("Too many trees\n", stderr);
+          return 1;
+        }
+        tree_cols[tci++] = col;
       }
-      tree_cols[tci++] = col;
+      col++;
     }
-    col++;
   }
   if (ferror(stdin)) {
     perror("Reading input");
