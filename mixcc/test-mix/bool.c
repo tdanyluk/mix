@@ -46,7 +46,8 @@ int main(void) {
     case 1: break;
     default: ok = 0;
   }
-  printf("%d %d\n", flags[1], flags[0]);
+  printf("%d\n", flags[1]);
+  printf("%d\n", flags[0]);
   chr(ok, output);
   out(output, TERM);
   return 0;

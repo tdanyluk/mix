@@ -40,8 +40,9 @@ initializer or surrounding statement.
 `#include <mix.h>`
 provides the MIX builtins. Constant labels reflect their value when it fits in
 a ten-character MIXAL symbol; larger values use generated labels. Functions,
-global arrays, and statically allocated locals use their C names where
-possible, with generated names for unsupported or conflicting symbols. The device argument to
+global arrays, and statically allocated locals use uppercase C names where
+possible. Underscores are removed and names are shortened to ten characters;
+unsupported or conflicting symbols use generated names. The device argument to
 `in` and `out` must be a compile-time constant between 16 and 19; buffer sizes
 and alignment are specified in [mix.h](mix-include/mix.h). `chr` performs MIX's `CHAR`
 operation, storing the ten decimal digits of the magnitude in two words.
@@ -55,23 +56,24 @@ the last line ends in a newline. Reading again after that block reports an
 error. This is an emulator convention, not a standard MIX EOF indicator: `in`
 cannot distinguish EOF from an actual blank line.
 
-`#include <stdio.h>` provides a compiler-lowered `printf` subset. Its format
-must be a literal of at most 70 characters containing MIX characters and `%d`;
-each integer is printed as ten zero-padded digits, with a leading minus when
-negative. Lowercase literal text is converted to uppercase. A final `\n` is
-allowed; other newlines and unsupported characters or conversions are rejected.
-Each call emits one terminal `OUT`, which always ends a line in the bundled
-emulator. A format whose worst-case expansion exceeds 70 characters is rejected
-at compile time. The return value is the formatted character count.
+`fgets(buffer, 72, stdin)` is rewritten to the terminal-only helper
+`__fgets_72_stdin(buffer)`. The size must be a compile-time constant and
+the stream must be `stdin`; other forms are rejected. Each call reads at most
+one 70-character block. It removes trailing
+padding and appends `'\n'` and `'\0'`; an empty block returns `NULL` without
+changing the destination. Blank or space-only lines are therefore treated as
+EOF. Embedded spaces are preserved, but trailing spaces cannot be distinguished
+from padding. A long input line
+is returned as multiple newline-terminated blocks. The synthetic `'\n'`
+and `'\0'` character literals have values 62 and 63 respectively; neither is a
+terminal character suitable for `out`. This `'\0'` is not zero, so these
+buffers are not standard C strings: numeric zero and other octal zero escapes
+do not match their terminator.
 
-`scanf` is also lowered at compile time. Its literal format supports `%d`,
-whitespace, and MIX literal characters, with an `int *` for each conversion.
-Input whitespace is limited to MIX spaces.
-One terminal `IN` reads a block of at most 70 characters; unused input in
-that block is discarded. Integers may have a leading `+` or `-`. The return value is the
-number of assignments completed, and an out-of-range integer prints
-`MIX ERROR` and halts. At EOF, the emulator's blank block causes zero
-assignments; this is not standard `scanf` EOF handling.
+`#include <stdio.h>` supports only `printf("%d\n", value)`, rewritten to
+`__printf_d(value)`. The helper prints an `int` without zero padding and
+returns the character count including the newline. Other formats and `scanf`
+are not supported.
 
 For an optimized example with `12` hardcoded, run
 [square-constant.sh](square-constant.sh), which compiles and runs
@@ -109,10 +111,11 @@ The [host-C AoC 2026 day 1 example](examples/aoc2026_1_std.c) uses `printf`,
 `gets_s` and is not supported by the MIX compiler.
 The [AoC 2026 day 3b bsearch example](examples/aoc2026_3b_bsearch.c) can be
 run with `./run.sh examples/aoc2026_3b_bsearch.c < examples/aoc2026_3.in`.
-The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and
-[euler-1-stdio.c](examples/euler-1-stdio.c), runnable with
-`./square-stdio.sh` and `./euler-1-stdio.sh`. The square example accepts signed
-inputs from -32767 through 32767.
+[euler-1-stdio.c](examples/euler-1-stdio.c) runs with `./euler-1-stdio.sh`.
+The fixed-width [AoC 2026 day 3b example](examples/aoc2026_3b_std.c) runs
+either with `./run.sh examples/aoc2026_3b_std.c < examples/aoc2026_3.in` or
+with a standard C compiler via `./aoc2026-3b-std-native.sh < examples/aoc2026_3.in`.
+Its unoptimized MIX build exceeds available memory; use `-O1` or `-O2`.
 
 The target is a **nonstandard C subset**: a byte is six bits, `char` is
 unsigned (0 through 63), and `int` has a 30-bit magnitude and a sign
@@ -198,7 +201,7 @@ comparisons, `if`, `while`, `for`, `do`, `break`, `continue`, `goto`, and
 short-circuit logical expressions. `main` must take no arguments. The
 unsupported constructs include floating point, `short`,
 `long`, unsigned `long long`, structs, unions,
-enums, string literals outside formatted I/O, variable-length arrays, bitwise operators,
+enums, string literals outside the supported `printf` format, variable-length arrays, bitwise operators,
 variadic functions, and global initializers. Function pointers can reference
 functions defined in the same source file, but not MIX builtins. There is no
 standard C library or linker; called functions and global objects must be

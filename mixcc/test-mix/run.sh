@@ -85,7 +85,12 @@ reject() {
 
 run example 0000000034
 run bytes 0000000001
-run bool '0000000001 0000000000
+run fgets 0000000001 "$(printf ' A C  \n%sB' "$(printf '%070d' 0 | tr 0 A)")"
+reject fgets-invalid 'MIX supports only fgets'
+reject fgets-invalid-stream 'MIX supports only fgets'
+reject fgets-side-effect 'MIX supports only fgets'
+run bool '1
+0
 0000000001'
 run bool-ops 0000000001
 run bool-packed 0000000001
@@ -342,6 +347,12 @@ run binary-operands 0000000001
 run branches 0000000001
 run reserved 0000000001
 run object-labels 0000000001
+./mixcc -O1 test-mix/object-labels.c > "$tmp/test-program.mixal"
+if ! grep -Eq '^NAMEWITHUN +ORIG ' "$tmp/test-program.mixal" ||
+   [ "$(grep -Ec '^SAMENAME +ORIG ' "$tmp/test-program.mixal")" -ne 1 ]; then
+  echo "object-labels: incorrect readable or colliding labels" >&2
+  exit 1
+fi
 run declaration-comments 0000000006
 ./mixcc -O1 test-mix/declaration-comments.c > "$tmp/test-program.mixal"
 awk '/^\* BEGIN PROGRAM CODE$/ { exit } { print }' "$tmp/test-program.mixal" > "$tmp/test-expected"
@@ -571,7 +582,7 @@ for opt in default -O1 -O2; do
   done
 done
 for opt in default -O1; do
-  for source in terminal-eof terminal-eof-repeat stdio-scan-eof; do
+  for source in terminal-eof terminal-eof-repeat; do
     if [ "$opt" = default ]; then
       ./mixcc "test-mix/$source.c" > "$tmp/test-program.mixal"
     else
@@ -623,60 +634,46 @@ for opt in default -O1; do
           fi
         done
         ;;
-      stdio-scan-eof)
-        "$tmp/test-emulator" "$tmp/test-program.mixal" < /dev/null > "$tmp/test-output" 2> "$tmp/test-error"
-        printf '0000000000 0000000007\n' > "$tmp/test-expected"
-        if [ -s "$tmp/test-error" ] || ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
-          echo "$source ($opt): incorrect EOF handling" >&2
-          cat "$tmp/test-error" >&2
-          exit 1
-        fi
-        ;;
     esac
   done
 done
-run stdio-print '0000000012
--0000000012
-ABCDE-0000000012
-ABCDE0000000012
-A=-0000000012 B=0000000014:
-0000000000-0000000001
-HELLO
-0000000003
-OUTER=0000000010
--0000000003'
-run stdio-print-limit 'ABCD-0000000001-0000000002-0000000003-0000000004-0000000005-0000000006
-0000000000000000000100000000020000000003000000000400000000050000000006
-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0000000007'
-run stdio-print-literal '0123456789012345678901234567890123456789012345678901234567890123456789'
-run stdio-print-simple '-0000000012'
-./mixcc -O1 test-mix/stdio-print-simple.c > "$tmp/test-program.mixal"
-if [ "$(grep -c ' OUT ' "$tmp/test-program.mixal")" -ne 1 ] ||
-   [ "$(grep -c ' CHAR$' "$tmp/test-program.mixal")" -ne 1 ]; then
-  echo "stdio-print-simple: expected one OUT and one CHAR" >&2
+run printf-d '7
+-12
+0
+10
+-100
+1073741823
+-1073741823
+1'
+run stdio-shared-buffer '-9876
+2' "$(printf 'A B\n%s' "$(printf '%070d' 0 | tr 0 Q)")"
+./mixcc -O1 test-mix/stdio-shared-buffer.c > "$tmp/test-program.mixal"
+if ! grep -Eq '^PRINTFD ' "$tmp/test-program.mixal" ||
+   ! grep -Eq '^FGETS72STD ' "$tmp/test-program.mixal" ||
+   ! grep -Eq '^STDIOBUFFE ' "$tmp/test-program.mixal"; then
+  echo "stdio-shared-buffer: missing readable labels" >&2
   exit 1
 fi
-reject stdio-print-format 'printf supports only %d conversions'
-reject stdio-print-overflow 'printf output may exceed 70 characters'
+run stdio-print-simple '-12'
+reject stdio-print-format 'MIX supports only printf'
+reject stdio-print-overflow 'MIX supports only printf'
+reject printf-invalid 'MIX supports only printf'
+reject printf-invalid-type 'printf %d requires an int'
 reject stdio-string 'string literals are only supported'
-run stdio-scan '0000000002 0000000012 -0000000034' '12 -34'
-run stdio-scan '0000000002 0000000000 1073741823' '  +0 1073741823'
-run stdio-scan '0000000002 -1073741823 0000000007' '-1073741823 +7'
-run stdio-scan '0000000001 0000000012 0000000088' '12 X'
-run stdio-scan '0000000000 0000000099 0000000088' '  - 23'
-run stdio-scan 'MIX ERROR' 1073741824
-run stdio-scan '0000000001 -1073741823 0000000088' '                                                           -1073741823'
-run stdio-scan-lines '0000000012 -0000000034' '12
--34'
-run stdio-scan-literals '0000000002 0000000012 -0000000034' '12,-34'
-run stdio-scan-literals '0000000001 0000000012 0000000008' '12 34'
-./mixcc -O1 test-mix/stdio-scan.c > "$tmp/test-program.mixal"
-if [ "$(grep -c ' IN ' "$tmp/test-program.mixal")" -ne 1 ]; then
-  echo "stdio-scan: expected one IN" >&2
+reject stdio-scan-format 'implicit declaration of a function'
+./mixcc -O1 examples/aoc2026_3b_std.c > "$tmp/test-program.mixal"
+check_image
+printf '972\n' > "$tmp/test-expected"
+timeout 60 "$tmp/test-emulator" "$tmp/test-program.mixal" < examples/aoc2026_3.in > "$tmp/test-output"
+if ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+  echo "aoc2026_3b_std: incorrect MIX result" >&2
   exit 1
 fi
-reject stdio-scan-format 'scanf supports only %d conversions'
-reject stdio-scan-type 'scanf %d requires a pointer to int'
+./aoc2026-3b-std-native.sh < examples/aoc2026_3.in > "$tmp/test-output"
+if ! cmp -s "$tmp/test-expected" "$tmp/test-output"; then
+  echo "aoc2026_3b_std: incorrect native result" >&2
+  exit 1
+fi
 run num 0000000001
 run num-overflow 'MIX ERROR'
 run num-unaligned 'MIX ERROR'
@@ -748,16 +745,6 @@ if ! grep -Eq '^K[0-9]+ +CON 1073741823$' "$tmp/test-program.mixal"; then
 fi
 run square 'N=
 N**2=0000000144' 12 examples/square.c
-run square-stdio 'N=
-N**2=0000000144' 12 examples/square-stdio.c
-run square-stdio 'N=
-N**2=0000000144' -12 examples/square-stdio.c
-run square-stdio 'N=' X examples/square-stdio.c 10 1
-./mixcc -O1 examples/square-stdio.c > "$tmp/test-program.mixal"
-if grep -Eq '^(PWORD|PNUM) ' "$tmp/test-program.mixal"; then
-  echo "square-stdio: aligned single-number output should not need formatting helpers" >&2
-  exit 1
-fi
 run square 'N=
 N**2=0000000144' '12ABC' examples/square.c
 run square 'N=
@@ -799,7 +786,7 @@ if ! awk '
   echo "euler-1-helper: expected a register parameter without a stack frame" >&2
   exit 1
 fi
-run euler-1-stdio 0000233168 '' examples/euler-1-stdio.c
+run euler-1-stdio 233168 '' examples/euler-1-stdio.c
 run euler-2 0004613732 '' examples/euler-2.c
 ./mixcc -O1 examples/euler-2.c > "$tmp/test-program.mixal"
 if ! awk '/ DIV C2$/ { getline; if ($1 == "JXNZ") found = 1 }
