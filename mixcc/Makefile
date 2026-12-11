@@ -1,16 +1,16 @@
 CFLAGS=-std=c11 -g -fno-common -Wall -Wno-switch
 .DEFAULT_GOAL := chibicc
 
-SRCS=$(filter-out mix_driver.c mix_codegen.c,$(wildcard *.c))
+SRCS=$(filter-out mix_driver.c mix_codegen.c mix_opt.c,$(wildcard *.c))
 OBJS=$(SRCS:.c=.o)
 
-MIX_SRCS=strings.c tokenize.c hashmap.c type.c parse.c preprocess.c unicode.c mix_driver.c mix_codegen.c
+MIX_SRCS=strings.c tokenize.c hashmap.c type.c parse.c preprocess.c unicode.c mix_driver.c mix_codegen.c mix_opt.c
 MIX_OBJS=$(MIX_SRCS:%.c=mix-build/%.o)
 
 mixcc: $(MIX_OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
-mix-build/%.o: %.c chibicc.h
+mix-build/%.o: %.c chibicc.h mix_opt.h
 	mkdir -p mix-build
 	$(CC) $(CFLAGS) -DMIX_TARGET -c -o $@ $<
 

@@ -769,7 +769,7 @@ if ! awk '
   code && /^\* [0-9]+: int factorial\(int n\) \{$/ { inside = 1; next }
   inside && /^\* [0-9]+: } \/\/ factorial$/ { inside = 0; found = 1 }
   inside && / JMP FACTORIAL$/ { recursive = 1 }
-  inside && / ST5 0,6$/ { frame = 1 }
+  inside && / ST5 -?[0-9]+,6$/ { frame = 1 }
   END { exit !(found && recursive && frame) }
 ' "$tmp/test-program.mixal"; then
   echo "factorial: expected a recursive call and stack frame" >&2

@@ -1,4 +1,5 @@
 #include "chibicc.h"
+#include "mix_opt.h"
 
 typedef struct Constant Constant;
 struct Constant {
@@ -3720,9 +3721,22 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   code = open_memstream(&body, &len);
   if (!code)
     error("open_memstream: %s", strerror(errno));
+  long starts[4000];
+  MixFunction mix_functions[4000] = {0};
+  int functions = 0;
   for (Obj *fn = program; fn; fn = fn->next)
-    if (fn->is_function && fn->is_definition && fn->is_live)
+    if (fn->is_function && fn->is_definition && fn->is_live) {
+      if (functions == sizeof(starts) / sizeof(*starts) - 1)
+        error("too many functions for MIX");
+      fflush(code);
+      starts[functions] = ftell(code);
+      bool direct = direct_main && !strcmp(fn->name, "main");
       function(fn);
+      MixFunction *mf = &mix_functions[functions++];
+      mf->entry = direct ? "START" : object_label(fn);
+    }
+  fflush(code);
+  starts[functions] = ftell(code);
   format_helpers();
   scan_helpers();
   if (!optimize || need_fail) {
@@ -3732,6 +3746,27 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   }
   if (fclose(code))
     error("closing code buffer: %s", strerror(errno));
+  if (optimize) {
+    char *optimized = NULL;
+    size_t optimized_len = 0;
+    FILE *stream = open_memstream(&optimized, &optimized_len);
+    if (!stream)
+      error("open_memstream: %s", strerror(errno));
+    for (int i = 0; i < functions; i++)
+      mix_functions[i].text = strndup(body + starts[i], starts[i + 1] - starts[i]);
+    mix_optimize_program(mix_functions, functions);
+    for (int i = 0; i < functions; i++) {
+      fputs(mix_functions[i].text, stream);
+      free(mix_functions[i].text);
+    }
+    fputs(body + starts[functions], stream);
+    if (fclose(stream))
+      error("closing code buffer: %s", strerror(errno));
+    free(body);
+    body = optimized;
+    len = optimized_len;
+    code_words = mix_count_words(body);
+  }
 
   for (Obj *fn = program; fn; fn = fn->next)
     if (fn->is_function && fn->is_definition && fn->is_live)
