@@ -810,6 +810,7 @@ static void pop(void) {
 
 static void expr(Node *node);
 static void wide_expr(Node *node);
+static void check_integer_casts(Node *node, Node *unwrapped);
 static void branch_condition(Node *node, int target, bool when_true);
 static void stmt(Node *node);
 static void scoped_stmt(Node *node, char *kind);
@@ -1887,6 +1888,33 @@ static bool simple_scalar_rhs(Node *node) {
   return false;
 }
 
+// A local that only this activation can read or change: other code cannot
+// reach it while an expression is evaluated.
+static bool address_escapes(Node *node, Obj *object) {
+  if (!node)
+    return false;
+  // The temporary pointer of a compound assignment does not escape.
+  if (node->kind == ND_COMMA && node->lhs->kind == ND_ASSIGN &&
+      node->lhs->lhs->kind == ND_VAR && node->lhs->lhs->var->is_local &&
+      !*node->lhs->lhs->var->name) {
+    Node *address = strip_pointer_casts(node->lhs->rhs);
+    if (address->kind == ND_ADDR && address->lhs->kind == ND_VAR &&
+        address->lhs->var == object)
+      return address_escapes(node->rhs, object);
+  }
+  if (node->kind == ND_ADDR && node->lhs->kind == ND_VAR && node->lhs->var == object)
+    return true;
+  return address_escapes(node->next, object) || address_escapes(node->lhs, object) ||
+         address_escapes(node->rhs, object) || address_escapes(node->cond, object) ||
+         address_escapes(node->then, object) || address_escapes(node->els, object) ||
+         address_escapes(node->init, object) || address_escapes(node->inc, object) ||
+         address_escapes(node->body, object) || address_escapes(node->args, object);
+}
+
+static bool private_local(Obj *var) {
+  return var->is_local && !address_escapes(current_function->body, var);
+}
+
 static bool scalar_compound_update(Node *node) {
   Node *target, *rhs;
   NodeKind operation;
@@ -1895,7 +1923,8 @@ static bool scalar_compound_update(Node *node) {
       target->ty->is_unsigned || rhs->ty->kind != TY_INT || rhs->ty->is_unsigned)
     return false;
   char *operand = object_operand(target->var, node->tok, 0);
-  if (!simple_scalar_rhs(rhs) || uses_object(rhs, target->var)) {
+  if ((!simple_scalar_rhs(rhs) && !private_local(target->var)) ||
+      uses_object(rhs, target->var)) {
     emit("        LDA %s", operand);
     push();
     expr(rhs);
@@ -2170,8 +2199,10 @@ static void expr(Node *node) {
     }
     if (node->ty->kind == TY_CHAR && (!optimize || !fits_char(node->lhs)))
       narrow_char();
+    long literal;
     if (node->ty->kind == TY_INT && node->ty->is_unsigned &&
-        !(node->lhs->ty->kind == TY_INT && node->lhs->ty->is_unsigned))
+        !(node->lhs->ty->kind == TY_INT && node->lhs->ty->is_unsigned) &&
+        !(optimize && integer_literal(node->lhs, &literal) && literal >= 0))
       normalize_unsigned();
     return;
   case ND_NEG:
@@ -2339,6 +2370,26 @@ static void expr(Node *node) {
       }
       return;
     }
+  }
+  Node *left = integer_operand(node->lhs);
+  if (optimize && left->kind == ND_VAR && left->ty->kind == TY_INT &&
+      !left->ty->is_unsigned && node->ty->kind == TY_INT && !node->ty->is_unsigned &&
+      private_local(left->var) && !uses_object(node->rhs, left->var) &&
+      (node->kind == ND_ADD || node->kind == ND_SUB || node->kind == ND_MUL)) {
+    check_integer_casts(node->lhs, left);
+    char *operand = object_operand(left->var, left->tok, 0);
+    expr(node->rhs);
+    if (node->kind == ND_ADD) {
+      emit("        ADD %s", operand);
+    } else if (node->kind == ND_MUL) {
+      emit("        MUL %s", operand);
+      emit("        SLAX 5");
+    } else {
+      emit("        STA TMPV");
+      emit("        LDA %s", operand);
+      emit("        SUB TMPV");
+    }
+    return;
   }
   expr(node->lhs);
   push();
@@ -2674,7 +2725,9 @@ static void branch_condition(Node *node, int target, bool when_true) {
       }
       return;
     }
-    if (lhs->kind == ND_NUM) {
+    if (lhs->kind == ND_NUM ||
+        (optimize && lhs->kind == ND_VAR && lhs->ty->kind == TY_INT &&
+         !lhs->ty->is_unsigned)) {
       for (Node *operand = node->lhs; operand != lhs; operand = operand->lhs)
         check_type(operand->ty, operand->tok);
       check_type(lhs->ty, lhs->tok);
@@ -2683,7 +2736,22 @@ static void branch_condition(Node *node, int target, bool when_true) {
                    node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
                    node->kind == ND_LT ? (when_true ? "JG" : "JLE") :
                                          (when_true ? "JGE" : "JL");
-      emit("        CMPA %s", constant(lhs->val));
+      emit("        CMPA %s", lhs->kind == ND_NUM ? constant(lhs->val) :
+                                 object_operand(lhs->var, lhs->tok, 0));
+      emit("        %s L%d", jump, target);
+      return;
+    }
+    if (optimize) {
+      // Evaluate the right operand first and compare against the stack.
+      char *jump = node->kind == ND_EQ ? (when_true ? "JE" : "JNE") :
+                   node->kind == ND_NE ? (when_true ? "JNE" : "JE") :
+                   node->kind == ND_LT ? (when_true ? "JL" : "JGE") :
+                                         (when_true ? "JLE" : "JG");
+      expr(node->rhs);
+      push();
+      expr(node->lhs);
+      emit("        INC6 1");
+      emit("        CMPA 0,6");
       emit("        %s L%d", jump, target);
       return;
     }
@@ -3286,7 +3354,7 @@ static void stmt(Node *node) {
 
 static bool direct_integer_parameter(Obj *fn, Obj *var) {
   if (!optimize || var->mix_static_local ||
-      var->ty->kind != TY_INT || var->ty->is_unsigned)
+      (var->ty->kind != TY_INT && var->ty->kind != TY_PTR))
     return false;
   for (Obj *p = fn->params; p; p = p->next)
     if (p == var)
