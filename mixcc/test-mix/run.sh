@@ -221,6 +221,22 @@ for opt in -O1 -O2; do
   fi
 done
 run word-array 0000000001
+run array-address 0000000001
+for opt in -O1 -O2; do
+  ./mixcc "$opt" test-mix/array-address.c > "$tmp/test-program.mixal"
+  if ! awk '
+    /^\* [0-9]+: rows\[0\] = &values\[0\];/ { section = 1; found1 = 1; next }
+    /^\* [0-9]+: rows\[index\] = &values\[index \+ 1\];/ { section = 2; found2 = 1; next }
+    /^\* [0-9]+: int written = \(values\[index\+\+\] = value\);/ { section = 3; found3 = 1; next }
+    /^\* [0-9]+:/ { section = 0 }
+    section && $1 != "" { count[section]++ }
+    END { exit !(found1 && found2 && found3 &&
+                 count[1] <= 4 && count[2] <= 7 && count[3] <= 7) }
+  ' "$tmp/test-program.mixal"; then
+    echo "array-address ($opt): expected compact indexed address and store sequences" >&2
+    exit 1
+  fi
+done
 run indexed-offset 0000000001
 run small-loop 0000000001
 run dead-loop-index 0000000001

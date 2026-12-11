@@ -32,7 +32,7 @@ make mixcc mix-build/mix
 mix-build/mix mix-build/euler-1.mixal
 ```
 
-General constant folding is not performed by the MIX backend. The emitted MIXAL includes
+The MIX backend folds selected constant pointer offsets. The emitted MIXAL includes
 function and braced block boundaries, `else` clauses, and numbered C source
 lines as comments. Block endings use the line number of the closing brace.
 Static data comments show each variable's resolved type and name without its
@@ -162,6 +162,8 @@ Loop conditions that are positive one-word integer literals do not generate a te
 Integer array accesses with a variable index plus an in-array constant offset
 use indexed word operands; comparisons can branch directly on those operands.
 Pointer arrays also use indexed word operands for reads and simple stores.
+Addresses of indexed word-array elements and stores using eligible postfix
+indices use direct word indexing instead of converting through byte pointers.
 Unused compiler-generated static temporaries do not reserve storage.
 With `-O2`, eligible two-iteration loops with constant bounds are unrolled, specializing
 array accesses by their loop index. Loops with calls, indirect accesses, or

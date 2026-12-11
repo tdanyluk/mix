@@ -793,12 +793,20 @@ static void byte_address_to_word(bool aligned) {
 }
 
 static void byte_field(int id) {
-  emit("        STX TMPR");
-  emit("        LDA TMPR");
+  if (optimize)
+    emit("        SLAX 5");
+  else {
+    emit("        STX TMPR");
+    emit("        LDA TMPR");
+  }
   emit("        INCA 1");
   emit("        MUL %s", constant(9));
-  emit("        STX TMPR");
-  emit("        LDA TMPR");
+  if (optimize)
+    emit("        SLAX 5");
+  else {
+    emit("        STX TMPR");
+    emit("        LDA TMPR");
+  }
   emit("        STA B%d(4:4)", id);
 }
 
@@ -830,6 +838,20 @@ static char *indexed_int_address(Obj *array, Node *index, Token *tok) {
     return "0,1";
   }
   return format("%s,1", base);
+}
+
+static bool simple_word_array_address(Node *node, Obj **array, Node **index) {
+  node = strip_address_casts(node);
+  if (node->kind != ND_ADDR)
+    return false;
+  node = node->lhs;
+  if (!int_array_index(node, array, index) &&
+      !pointer_array_index(node, array, index))
+    return false;
+  Obj *variable;
+  int offset;
+  return constant_int_index(*array, *index, &offset) ||
+         int_index_parts(*array, *index, &variable, &offset);
 }
 
 static void narrow_char(void) {
@@ -876,6 +898,23 @@ static void address(Node *node) {
     emit("        LDA TMPA");
     return;
   case ND_DEREF:
+    if (optimize) {
+      Obj *array, *variable;
+      Node *index;
+      int offset;
+      if ((int_array_index(node, &array, &index) ||
+           pointer_array_index(node, &array, &index)) &&
+          (constant_int_index(array, index, &offset) ||
+           int_index_parts(array, index, &variable, &offset))) {
+        char *operand = constant_int_index(array, index, &offset) ?
+                        object_operand(array, node->tok, offset) :
+                        indexed_int_address(array, index, node->tok);
+        emit("        ENTA %s", operand);
+        emit("        MUL %s", constant(5));
+        emit("        SLAX 5");
+        return;
+      }
+    }
     expr(node->lhs);
     return;
   case ND_COMMA:
@@ -1660,6 +1699,37 @@ static bool constant_compound_parts(Node *node, Node **target, long *change) {
   return true;
 }
 
+static bool postfix_index(Node *node, Node **target, long *change) {
+  node = integer_operand(node);
+  if (node->kind != ND_ADD)
+    return false;
+  Node *step = integer_operand(node->rhs);
+  Node *update = integer_operand(node->lhs);
+  if (step->kind != ND_NUM || step->ty->is_unsigned ||
+      !constant_compound_parts(update, target, change) ||
+      (*target)->kind != ND_VAR || (*target)->ty->kind != TY_INT ||
+      (*target)->ty->is_unsigned || step->val != -*change)
+    return false;
+  Node *temp = update->lhs->lhs;
+  return temp->kind == ND_VAR && temp->var->is_local && !*temp->var->name;
+}
+
+static bool constant_pointer_step(Node *node, long *change) {
+  node = strip_address_casts(node);
+  if (node->kind != ND_MUL)
+    return false;
+  Node *count = integer_operand(node->lhs);
+  Node *size = integer_operand(node->rhs);
+  if (count->kind != ND_NUM || size->kind != ND_NUM ||
+      count->ty->is_unsigned || size->ty->is_unsigned ||
+      count->val < -4095 || count->val > 4095 ||
+      size->val < 1 || size->val > 4095 ||
+      count->val * size->val < -4095 || count->val * size->val > 4095)
+    return false;
+  *change = count->val * size->val;
+  return true;
+}
+
 static bool constant_compound_update(Node *node) {
   Node *target;
   long change;
@@ -1886,8 +1956,11 @@ static void expr(Node *node) {
       Node *index;
       int offset;
       Node *value = strip_address_casts(node->rhs);
+      Obj *source;
+      Node *source_index;
       if (pointer_array_index(node->lhs, &array, &index) &&
-          (value->kind == ND_VAR && value->ty->kind == TY_PTR) &&
+          ((value->kind == ND_VAR && value->ty->kind == TY_PTR) ||
+           simple_word_array_address(node->rhs, &source, &source_index)) &&
           (constant_int_index(array, index, &offset) ||
            int_index_parts(array, index, &variable, &offset))) {
         expr(node->rhs);
@@ -1910,6 +1983,21 @@ static void expr(Node *node) {
         }
         Obj *variable;
         int offset;
+        Node *target;
+        long change;
+        Node *value = integer_operand(node->rhs);
+        if (postfix_index(index, &target, &change) &&
+            value->kind == ND_VAR && value->ty->kind == TY_INT &&
+            !value->ty->is_unsigned && !uses_object(value, target->var)) {
+          char *operand = indexed_int_address(array, target, node->tok);
+          char *counter = object_operand(target->var, target->tok, 0);
+          emit("        LDA %s", counter);
+          emit("        INCA %ld", change);
+          emit("        STA %s", counter);
+          expr(node->rhs);
+          emit("        STA %s", operand);
+          return;
+        }
         if (int_index_parts(array, index, &variable, &offset) &&
             simple_int_value(node->rhs)) {
           expr(node->rhs);
@@ -2054,6 +2142,15 @@ static void expr(Node *node) {
     return;
   default:
     break;
+  }
+
+  long pointer_step;
+  if (optimize && node->ty->kind == TY_PTR &&
+      (node->kind == ND_ADD || node->kind == ND_SUB) &&
+      constant_pointer_step(node->rhs, &pointer_step)) {
+    expr(node->lhs);
+    emit("        INCA %ld", node->kind == ND_ADD ? pointer_step : -pointer_step);
+    return;
   }
 
   switch (node->kind) {
