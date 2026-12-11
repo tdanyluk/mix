@@ -23,8 +23,16 @@ the program, and saves the generated MIXAL as `mix-build/<source-name>.mixal`.
 Source paths are relative to the caller's current directory.
 
 The `mixcc` driver takes one C source file and writes MIXAL to standard
-output. Pass `-O1` before the source file to enable conservative optimizations;
-constant folding is not performed by the MIX backend. The emitted MIXAL includes
+output. Pass `-O1` before the source file to enable conservative optimizations,
+or `-O2` to include loop unrolling. The runner above uses `-O1`; to use `-O2`:
+
+```sh
+make mixcc mix-build/mix
+./mixcc -O2 examples/euler-1.c > mix-build/euler-1.mixal
+mix-build/mix mix-build/euler-1.mixal
+```
+
+General constant folding is not performed by the MIX backend. The emitted MIXAL includes
 function and braced block boundaries, `else` clauses, and numbered C source
 lines as comments. Block endings use the line number of the closing brace.
 Static data comments show each variable's resolved type and name without its
@@ -96,9 +104,9 @@ The [io2.inc](examples/io2.inc) helpers provide signed integer input and
 output; `print_int` omits leading zeroes.
 The [recursive factorial example](examples/factorial.c) prints 10!; run it
 with `./factorial.sh`.
-The [AoC 2026 day 1 example](examples/aoc2026_1_std.c) uses `read_line` and
-`write_line` wrappers around MIX I/O, with `atoi`/`itoa` conversions using
-the `NUM` and `CHAR` builtins.
+The [host-C AoC 2026 day 1 example](examples/aoc2026_1_std.c) uses `printf`,
+`atoi`, and a declaration of `gets_s`; it requires a C runtime that provides
+`gets_s` and is not supported by the MIX compiler.
 The formatted-I/O versions are [square-stdio.c](examples/square-stdio.c) and
 [euler-1-stdio.c](examples/euler-1-stdio.c), runnable with
 `./square-stdio.sh` and `./euler-1-stdio.sh`. The square example accepts signed
@@ -134,7 +142,7 @@ Loop conditions that are positive one-word integer literals do not generate a te
 Integer array accesses with a variable index plus an in-array constant offset
 use indexed word operands; comparisons can branch directly on those operands.
 Unused compiler-generated static temporaries do not reserve storage.
-Eligible two-iteration loops with constant bounds are unrolled, specializing
+With `-O2`, eligible two-iteration loops with constant bounds are unrolled, specializing
 array accesses by their loop index. Loops with calls, indirect accesses, or
 control transfers retain their normal form. If unrolling would make the
 program image too large, the compiler retries without unrolling.

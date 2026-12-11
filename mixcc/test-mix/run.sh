@@ -39,7 +39,7 @@ run() {
   input=${3-"A MIX TEST"}
   source=${4-"test-mix/$name.c"}
   run_timeout=${5-10}
-  for opt in default -O1; do
+  for opt in default -O1 -O2; do
     if [ "$opt" = default ]; then
       ./mixcc "$source" > "$tmp/test-program.mixal"
     else
@@ -114,37 +114,47 @@ run direct-builtins 0000000001
 run direct-char 0000000001
 run dynamic-char 0000000001
 run compound-scalar 0000000001
-./mixcc -O1 test-mix/compound-scalar.c > "$tmp/test-program.mixal"
-if ! awk '
-  /^\* [0-9]+: value \*= 10;/ { inside = 1; next }
-  /^\* [0-9]+: value -= 5;/ { found = 1; inside = 0 }
-  inside && / DIV / { division = 1 }
-  inside && / MUL / { multiply = 1 }
-  inside && / ADD VALUE$/ { addition = 1 }
-  END { exit !(found && multiply && addition && !division) }
-' "$tmp/test-program.mixal"; then
-  echo "compound-scalar: expected direct scalar updates" >&2
-  exit 1
-fi
+for opt in -O1 -O2; do
+  ./mixcc "$opt" test-mix/compound-scalar.c > "$tmp/test-program.mixal"
+  if ! awk '
+    /^\* [0-9]+: value \*= 10;/ { inside = 1; next }
+    /^\* [0-9]+: value -= 5;/ { found = 1; inside = 0 }
+    inside && / DIV / { division = 1 }
+    inside && / MUL / { multiply = 1 }
+    inside && / ADD VALUE$/ { addition = 1 }
+    END { exit !(found && multiply && addition && !division) }
+  ' "$tmp/test-program.mixal"; then
+    echo "compound-scalar ($opt): expected direct scalar updates" >&2
+    exit 1
+  fi
+done
 run word-array 0000000001
 run indexed-offset 0000000001
 run small-loop 0000000001
 run dead-loop-index 0000000001
-./mixcc -O1 test-mix/dead-loop-index.c > "$tmp/test-program.mixal"
+./mixcc -O2 test-mix/dead-loop-index.c > "$tmp/test-program.mixal"
 if grep -Eq '^I +ORIG | (LDA|STA) I$' "$tmp/test-program.mixal"; then
   echo "dead-loop-index: unused unrolled index was retained" >&2
   exit 1
 fi
 ./mixcc -O1 test-mix/small-loop.c > "$tmp/test-program.mixal"
+if [ "$(grep -c 'if (values\[j + 1\] > values\[j\])' "$tmp/test-program.mixal")" -ne 1 ] ||
+   ! grep -Eq ' CMPA VALUES\+1,1$' "$tmp/test-program.mixal"; then
+  echo "small-loop: -O1 must retain the indexed loop" >&2
+  exit 1
+fi
+./mixcc -O2 test-mix/small-loop.c > "$tmp/test-program.mixal"
 if [ "$(grep -c 'if (values\[j + 1\] > values\[j\])' "$tmp/test-program.mixal")" -ne 2 ] ||
    ! grep -Eq ' CMPA VALUES\+2$' "$tmp/test-program.mixal" ||
    ! grep -Eq ' CMPA VALUES\+1$' "$tmp/test-program.mixal"; then
   echo "small-loop: expected two specialized loop iterations" >&2
   exit 1
 fi
-./mixcc -O1 test-mix/unroll-limit.c > "$tmp/test-program.mixal"
+./mixcc -O2 test-mix/unroll-limit.c > "$tmp/test-program.mixal"
 check_image
-if [ "$(grep -c 'for (int i = 0; i < 2; i++)' "$tmp/test-program.mixal")" -ne 1 ]; then
+./mixcc -O1 test-mix/unroll-limit.c > "$tmp/test-expected"
+if [ "$(grep -c 'for (int i = 0; i < 2; i++)' "$tmp/test-program.mixal")" -ne 1 ] ||
+   ! cmp -s "$tmp/test-expected" "$tmp/test-program.mixal"; then
   echo "unroll-limit: expected retry without unrolling" >&2
   exit 1
 fi

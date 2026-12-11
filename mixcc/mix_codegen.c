@@ -3185,6 +3185,6 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   free(body);
 }
 
-void mix_codegen(Obj *prog, FILE *out, bool enable_optimization) {
-  mix_codegen_pass(prog, out, enable_optimization, enable_optimization);
+void mix_codegen(Obj *prog, FILE *out, int optimization_level) {
+  mix_codegen_pass(prog, out, optimization_level >= 1, optimization_level >= 2);
 }
