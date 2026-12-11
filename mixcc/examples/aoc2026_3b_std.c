@@ -1,11 +1,10 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-char buffer[72];
-
 #define ROWS 141
 #define COLS 141
 #define TREES 1244
+char buffer[COLS + 2];
 int tree_cols[TREES];
 int* rows[ROWS + 1];
 
@@ -24,34 +23,26 @@ bool has_point(int r, int c) {
 }
 
 int main(void) {
-  int row = 0;
-  int col = 0;
   int tci = 0;
   rows[0] = &tree_cols[0];
-  for (;;) {
+  for (int row = 0; row < ROWS; row++) {
     if (fgets(buffer, sizeof buffer, stdin) == NULL) {
       break;
     }
-    for (char* p = buffer; *p != '\0' && *p != '\n'; p++) {
-      if (*p == '#') {
+    for (int col = 0; col < COLS; col++) {
+      if (buffer[col] == '#') {
         tree_cols[tci++] = col;
       }
-      col++;
-      if (col == COLS) {
-        row++;
-        col = 0;
-        rows[row] = &tree_cols[tci];
-        break;
-      }
     }
+    rows[row + 1] = &tree_cols[tci];
   }
 
   int squares = 0;
-  for (row = 0; row < ROWS; row++) {
+  for (int row = 0; row < ROWS; row++) {
     int* begin = rows[row];
     int* end = rows[row + 1];
     for (int* pCol = begin; pCol != end; pCol++) {
-      col = *pCol;
+      int col = *pCol;
       for (int row2 = row; row2 < ROWS; row2++) {
         int down_step = row2 - row;
         if (down_step > col) {

@@ -10,47 +10,64 @@ typedef int FILE;
 char* fgets(char* str, int count, FILE* stream);
 int printf(const char* format, ...);
 
-static char __stdio_buffer[TERM_BUF_CHARS];
-
-/* Terminal-only subset: each call reads one block, and blank blocks are EOF. */
-static inline char* __fgets_72_stdin(char* str) {
+/* Terminal-only subset: blank blocks are EOF. */
+static inline char* __fgets_stdin(char* str, int count) {
+  static char buffer[TERM_BUF_CHARS];
+  static int position;
+  static int length;
+  static int newline;
   static int ended;
-  if (ended)
+  if (count <= 0)
     return NULL;
-  in(__stdio_buffer, TERM);
-  int length = TERM_BUF_CHARS;
-  while (length > 0 && __stdio_buffer[length - 1] == ' ')
-    length--;
-  if (length == 0) {
-    ended = 1;
-    return NULL;
+  int i = 0;
+  while (i < count - 1) {
+    if (position == length) {
+      if (newline) {
+        newline = 0;
+        str[i++] = '\n';
+        break;
+      }
+      if (ended)
+        break;
+      in(buffer, TERM);
+      length = TERM_BUF_CHARS;
+      while (length > 0 && buffer[length - 1] == ' ')
+        length--;
+      position = 0;
+      if (length == 0) {
+        ended = 1;
+        break;
+      }
+      newline = length < TERM_BUF_CHARS;
+    }
+    str[i++] = buffer[position++];
   }
-  for (int i = 0; i < length; i++)
-    str[i] = __stdio_buffer[i];
-  str[length] = '\n';
-  str[length + 1] = '\0';
+  if (i == 0 && count > 1)
+    return NULL;
+  str[i] = '\0';
   return str;
 }
 
 static inline int __printf_d(int num) {
+  static char buffer[TERM_BUF_CHARS];
   int negative = num < 0;
   int length = 0;
   if (negative)
     num = -num;
   do {
-    __stdio_buffer[length++] = '0' + num % 10;
+    buffer[length++] = '0' + num % 10;
     num /= 10;
   } while (num);
   if (negative)
-    __stdio_buffer[length++] = '-';
+    buffer[length++] = '-';
   for (int i = 0; i < length / 2; i++) {
-    char ch = __stdio_buffer[i];
-    __stdio_buffer[i] = __stdio_buffer[length - i - 1];
-    __stdio_buffer[length - i - 1] = ch;
+    char ch = buffer[i];
+    buffer[i] = buffer[length - i - 1];
+    buffer[length - i - 1] = ch;
   }
   for (int i = length; i < TERM_BUF_CHARS; i++)
-    __stdio_buffer[i] = ' ';
-  out(__stdio_buffer, TERM);
+    buffer[i] = ' ';
+  out(buffer, TERM);
   return length + 1;
 }
 

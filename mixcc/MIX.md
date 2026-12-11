@@ -56,15 +56,18 @@ the last line ends in a newline. Reading again after that block reports an
 error. This is an emulator convention, not a standard MIX EOF indicator: `in`
 cannot distinguish EOF from an actual blank line.
 
-`fgets(buffer, 72, stdin)` is rewritten to the terminal-only helper
-`__fgets_72_stdin(buffer)`. The size must be a compile-time constant and
-the stream must be `stdin`; other forms are rejected. Each call reads at most
-one 70-character block. It removes trailing
-padding and appends `'\n'` and `'\0'`; an empty block returns `NULL` without
-changing the destination. Blank or space-only lines are therefore treated as
-EOF. Embedded spaces are preserved, but trailing spaces cannot be distinguished
-from padding. A long input line
-is returned as multiple newline-terminated blocks. The synthetic `'\n'`
+`fgets(buffer, count, stdin)` is rewritten to the terminal-only helper
+`__fgets_stdin(buffer, count)`. The count may be dynamic; the stream must be
+`stdin`. Input is buffered across calls, which return at most `count - 1`
+characters and append `'\0'`. A count of 1 returns an empty string without
+reading input; a nonpositive count returns `NULL` without changing the buffer.
+Blank or space-only blocks are treated as EOF; at EOF, a call that has read
+no characters returns `NULL` without changing the buffer. Embedded spaces are
+preserved, but trailing spaces cannot be distinguished from padding. A short
+block gets a synthetic newline; full blocks are joined, so separate lines of
+exactly 70 characters can be collapsed together, and a final full block has no
+synthetic newline. `fgets` and `printf` use separate internal buffers. The
+synthetic `'\n'`
 and `'\0'` character literals have values 62 and 63 respectively; neither is a
 terminal character suitable for `out`. This `'\0'` is not zero, so these
 buffers are not standard C strings: numeric zero and other octal zero escapes
@@ -134,6 +137,7 @@ scalar values to 0 or 1, and its arrays are packed like `char` arrays.
 MIX character literals use the
 MIX character set (`'A'` is 1 and `'0'` is 30), not ASCII. Arithmetic overflow,
 invalid pointers, and out-of-bounds accesses are not checked.
+See [TYPES.md](TYPES.md) for a type-by-type reference and C standard deviations.
 
 With `-O1`, leaf functions save their return address in index register 2.
 Leaf functions with at most four words of parameters and local storage use

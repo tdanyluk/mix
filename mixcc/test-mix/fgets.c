@@ -23,9 +23,9 @@ int main(void) {
   ok = ok * (fgets(buf, 72, stdin) == buf);
   for (int i = 0; i < 70; i++)
     ok = ok * (buf[i] == 'A');
-  ok = ok * (buf[70] == '\n') * (buf[71] == '\0');
+  ok = ok * (buf[70] == 'B') * (buf[71] == '\0');
   ok = ok * (fgets(buf, 72, stdin) == buf);
-  ok = ok * (buf[0] == 'B') * (buf[1] == '\n') * (buf[2] == '\0');
+  ok = ok * (buf[0] == '\n') * (buf[1] == '\0');
   for (int i = 0; i < 72; i++)
     buf[i] = 'X';
   ok = ok * (fgets(buf, 72, stdin) == NULL);

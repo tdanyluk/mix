@@ -3,7 +3,7 @@
 int freq[1000];
 int nums[3];
 int freqs[3];
-char buffer[72];
+char buffer[5];
 
 int main(void) {
   while (fgets(buffer, sizeof buffer, stdin) != NULL) {

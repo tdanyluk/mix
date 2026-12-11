@@ -86,9 +86,9 @@ reject() {
 run example 0000000034
 run bytes 0000000001
 run fgets 0000000001 "$(printf ' A C  \n%sB' "$(printf '%070d' 0 | tr 0 A)")"
-reject fgets-invalid 'MIX supports only fgets'
+run fgets-sizes 0000000001 "$(printf 'ABCD\n%sRS\n%s\n%sZ\nTAIL' "$(printf '%070d' 0 | tr 0 Q)" "$(printf '%070d' 0 | tr 0 X)" "$(printf '%070d' 0 | tr 0 Y)")"
+run fgets-side-effect 0000000001 'ABC'
 reject fgets-invalid-stream 'MIX supports only fgets'
-reject fgets-side-effect 'MIX supports only fgets'
 run bool '1
 0
 0000000001'
@@ -655,8 +655,7 @@ run stdio-shared-buffer '-9876
 2' "$(printf 'A B\n%s' "$(printf '%070d' 0 | tr 0 Q)")"
 ./mixcc -O1 test-mix/stdio-shared-buffer.c > "$tmp/test-program.mixal"
 if ! grep -Eq '^PRINTFD ' "$tmp/test-program.mixal" ||
-   ! grep -Eq '^FGETS72STD ' "$tmp/test-program.mixal" ||
-   ! grep -Eq '^STDIOBUFFE ' "$tmp/test-program.mixal"; then
+   ! grep -Eq '^FGETSSTDIN ' "$tmp/test-program.mixal"; then
   echo "stdio-shared-buffer: missing readable labels" >&2
   exit 1
 fi

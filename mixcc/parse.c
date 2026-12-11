@@ -3082,6 +3082,7 @@ static Node *funcall(Token **rest, Token *tok, Node *fn) {
       (!strcmp(fn->var->name, "printf") || !strcmp(fn->var->name, "fgets"))) {
     bool printing = !strcmp(fn->var->name, "printf");
     Node *arg = head.next;
+    Node *count = NULL;
     char *helper_name;
     if (printing) {
       Node *fmt = arg;
@@ -3099,18 +3100,23 @@ static Node *funcall(Token **rest, Token *tok, Node *fn) {
       helper_name = "__printf_d";
     } else {
       if (!arg || !arg->next || !arg->next->next || arg->next->next->next ||
-          !mix_constant_equals(arg->next, 72) ||
           !mix_constant_equals(arg->next->next, 0))
-        error_tok(fn->tok, "MIX supports only fgets(buffer, 72, stdin)");
-      helper_name = "__fgets_72_stdin";
+        error_tok(fn->tok, "MIX supports only fgets(buffer, count, stdin)");
+      count = arg->next;
+      helper_name = "__fgets_stdin";
     }
 
     Obj *helper = find_func(helper_name);
     if (!helper || !helper->is_definition || !helper->ty->params ||
-        helper->ty->params->next)
+        (printing ? helper->ty->params->next != NULL :
+         !helper->ty->params->next || helper->ty->params->next->next))
       error_tok(fn->tok, "include <stdio.h> for MIX stdio support");
     arg->next = NULL;
     head.next = new_cast(arg, helper->ty->params);
+    if (count) {
+      count->next = NULL;
+      head.next->next = new_cast(count, helper->ty->params->next);
+    }
     fn = new_var_node(helper, fn->tok);
     ty = helper->ty;
     if (current_fn)
