@@ -814,9 +814,7 @@ static void scoped_stmt(Node *node, char *kind);
 static bool register_parameter(Obj *fn);
 
 static void byte_address_to_word(bool aligned) {
-  emit("        STA TMPA");
-  emit("        LDX TMPA");
-  emit("        ENTA 0");
+  emit("        SRAX 5");
   emit("        DIV %s", constant(5));
   if (!optimize)
     emit("        JOV FAIL");
@@ -869,21 +867,13 @@ static void byte_field(int id) {
   }
   emit("        INCA 1");
   emit("        MUL %s", constant(9));
-  if (optimize)
-    emit("        SLAX 5");
-  else {
-    emit("        STX TMPR");
-    emit("        LDA TMPR");
-  }
-  emit("        STA B%d(4:4)", id);
+  emit("        STX B%d(4:4)", id);
 }
 
 static char *indexed_char_address(Obj *array, Node *index, Token *tok) {
   char *base = object_operand(array, tok, 0);
   expr(index);
-  emit("        STA TMPA");
-  emit("        LDX TMPA");
-  emit("        ENTA 0");
+  emit("        SRAX 5");
   emit("        DIV %s", constant(5));
   emit("        STA TMPA");
   emit("        LD1 TMPA");
@@ -3540,20 +3530,15 @@ static void format_helpers(void) {
 
   emit("PPUT    STJ PPRET");
   emit("        STA PCHAR");
-  emit("        ENTA 0,3");
-  emit("        STA TMPA");
-  emit("        LDX TMPA");
+  emit("        ENTX 0,3");
   emit("        ENTA 0");
   emit("        DIV %s", constant(5));
   emit("        STA TMPA");
   emit("        LD1 TMPA");
-  emit("        STX TMPR");
-  emit("        LDA TMPR");
+  emit("        SLAX 5");
   emit("        INCA 1");
   emit("        MUL %s", constant(9));
-  emit("        STX TMPR");
-  emit("        LDA TMPR");
-  emit("        STA PBYTE(4:4)");
+  emit("        STX PBYTE(4:4)");
   emit("        LDA PCHAR");
   emit("PBYTE   STA PBUF,1(1:1)");
   emit("        INC3 1");
@@ -3604,20 +3589,15 @@ static void scan_helpers(void) {
   if (!need_scan_get)
     return;
   emit("SGET    STJ SGRET");
-  emit("        ENTA 0,3");
-  emit("        STA TMPA");
-  emit("        LDX TMPA");
+  emit("        ENTX 0,3");
   emit("        ENTA 0");
   emit("        DIV %s", constant(5));
   emit("        STA TMPA");
   emit("        LD1 TMPA");
-  emit("        STX TMPR");
-  emit("        LDA TMPR");
+  emit("        SLAX 5");
   emit("        INCA 1");
   emit("        MUL %s", constant(9));
-  emit("        STX TMPR");
-  emit("        LDA TMPR");
-  emit("        STA SBYTE(4:4)");
+  emit("        STX SBYTE(4:4)");
   emit("SBYTE   LDA PBUF,1(1:1)");
   emit("        LD1 SGRET(0:2)");
   emit("        JSJ 0,1");
