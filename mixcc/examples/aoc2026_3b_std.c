@@ -32,14 +32,8 @@ int main(void) {
     if (fgets(buffer, sizeof buffer, stdin) == NULL) {
       break;
     }
-    for (int i = 0; i < sizeof buffer; i++) {
-      if (buffer[i] == '\0') {
-        break;
-      }
-      if (buffer[i] == '\n') {
-        break;
-      }
-      if (buffer[i] == '#') {
+    for (char* p = buffer; *p != '\0' && *p != '\n'; p++) {
+      if (*p == '#') {
         tree_cols[tci++] = col;
       }
       col++;
@@ -47,6 +41,7 @@ int main(void) {
         row++;
         col = 0;
         rows[row] = &tree_cols[tci];
+        break;
       }
     }
   }
