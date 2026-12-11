@@ -1,0 +1,76 @@
+#include <mix.h>
+#include <stdbool.h>
+
+char buffer[TERM_BUF_CHARS];
+char output[TERM_BUF_CHARS];
+
+#define ROWS 141
+#define COLS 141
+#define TREES 1244
+int tree_cols[TREES];
+int* rows[ROWS + 1];
+
+bool has_point(int r, int c) {
+  if (r >= ROWS || c >= COLS) {
+    return false;
+  }
+  int* pCol = rows[r];
+  int* end = rows[r + 1];
+  for (; pCol != end; pCol++) {
+    if (*pCol == c) {
+      return true;
+    }
+  }
+  return false;
+}
+
+int main(void) {
+  int row = 0;
+  int col = 0;
+  int tci = 0;
+  rows[0] = &tree_cols[0];
+  for (;;) {
+    in(buffer, TERM);
+    if (buffer[0] == ' ') {
+      break;
+    }
+    for (int i = 0; i < TERM_BUF_CHARS; i++) {
+      if (buffer[i] == ' ') {
+        row++;
+        col = 0;
+        rows[row] = &tree_cols[tci];
+        break;
+      }
+      if (buffer[i] == '#') {
+        tree_cols[tci++] = col;
+      }
+      col++;
+    }
+  }
+
+  int squares = 0;
+  for (row = 0; row < ROWS; row++) {
+    int* begin = rows[row];
+    int* end = rows[row + 1];
+    for (int* pCol = begin; pCol != end; pCol++) {
+      col = *pCol;
+      for (int right_step = 1;
+           right_step < COLS - col && right_step < ROWS - row; right_step++) {
+        for (int down_step = 0;
+             down_step <= col && down_step + right_step < ROWS - row;
+             down_step++) {
+          if (has_point(row + down_step, col + right_step) &&
+              has_point(row + right_step, col - down_step) &&
+              has_point(row + down_step + right_step,
+                        col + right_step - down_step)) {
+            squares++;
+          }
+        }
+      }
+    }
+  }
+
+  chr(squares, output);
+  out(output, TERM);
+  return 0;
+}

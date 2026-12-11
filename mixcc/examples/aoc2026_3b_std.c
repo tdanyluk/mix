@@ -72,8 +72,12 @@ int main(void) {
     int *end = rows[row + 1];
     for (int *pCol = begin; pCol != end; pCol++) {
       col = *pCol;
-      for (int right_step = 1; right_step < COLS - col; right_step++) {
-        for (int down_step = 0; down_step < ROWS - row; down_step++) {
+      for (int right_step = 1;
+           right_step < COLS - col && right_step < ROWS - row;
+           right_step++) {
+        for (int down_step = 0;
+             down_step <= col && down_step + right_step < ROWS - row;
+             down_step++) {
           if (has_point(row + down_step, col + right_step) &&
               has_point(row + right_step, col - down_step) &&
               has_point(row + down_step + right_step,
