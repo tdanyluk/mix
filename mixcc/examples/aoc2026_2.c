@@ -14,7 +14,7 @@ int numeric_code(char c)
     case 'g': return 3;
     case 'b': return 4;
     case 'v': return 5;
-    default: //TODO
+    default:
     output[0] = 'e';
     out(output, TERM);
     exit(1);
