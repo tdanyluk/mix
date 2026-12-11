@@ -352,6 +352,22 @@ static bool int_array_index(Node *node, Obj **array, Node **index) {
          !node->ty->is_unsigned && array_sum(node->lhs, TY_INT, array, index);
 }
 
+static bool pointer_array_index(Node *node, Obj **array, Node **index) {
+  return node->kind == ND_DEREF && node->ty->kind == TY_PTR &&
+         array_sum(node->lhs, TY_PTR, array, index);
+}
+
+static Node *pointer_comparison_operand(Node *node) {
+  if ((node->kind != ND_EQ && node->kind != ND_NE) ||
+      node->lhs->ty->kind != TY_PTR)
+    return NULL;
+  Node *rhs = node->rhs;
+  while (rhs->kind == ND_CAST && rhs->ty->kind == TY_PTR &&
+         rhs->lhs->ty->kind == TY_PTR)
+    rhs = rhs->lhs;
+  return rhs->kind == ND_VAR && rhs->ty->kind == TY_PTR ? rhs : NULL;
+}
+
 static char *direct_address(Node *node, int word) {
   while (node->kind == ND_CAST && node->ty->kind == TY_PTR)
     node = node->lhs;
@@ -1667,6 +1683,48 @@ static bool constant_compound_update(Node *node) {
   return true;
 }
 
+static bool pointer_compound_update(Node *node) {
+  if (node->kind != ND_COMMA)
+    return false;
+  add_type(node);
+  Node *save = node->lhs, *assign = node->rhs;
+  if (save->kind != ND_ASSIGN || save->lhs->kind != ND_VAR ||
+      !save->lhs->var->is_local || *save->lhs->var->name ||
+      assign->kind != ND_ASSIGN)
+    return false;
+  Node *address = strip_address_casts(save->rhs);
+  Node *dest = assign->lhs;
+  Node *value = strip_address_casts(assign->rhs);
+  if (address->kind != ND_ADDR || address->lhs->kind != ND_VAR ||
+      address->lhs->ty->kind != TY_PTR || dest->kind != ND_DEREF ||
+      dest->ty->kind != TY_PTR || dest->lhs->kind != ND_VAR ||
+      dest->lhs->var != save->lhs->var ||
+      (value->kind != ND_ADD && value->kind != ND_SUB))
+    return false;
+  Node *old = strip_address_casts(value->lhs);
+  Node *scaled = strip_address_casts(value->rhs);
+  if (old->kind != ND_DEREF || old->lhs->kind != ND_VAR ||
+      old->lhs->var != save->lhs->var || scaled->kind != ND_MUL)
+    return false;
+  Node *count = integer_operand(scaled->lhs);
+  Node *size = integer_operand(scaled->rhs);
+  if (count->kind != ND_NUM || size->kind != ND_NUM ||
+      count->ty->is_unsigned || size->ty->is_unsigned ||
+      size->val != address->lhs->ty->base->size ||
+      count->val < -4095 || count->val > 4095 ||
+      size->val < 1 || size->val > 4095 ||
+      count->val * size->val < -4095 || count->val * size->val > 4095)
+    return false;
+  long change = count->val * size->val;
+  if (value->kind == ND_SUB)
+    change = -change;
+  char *operand = object_operand(address->lhs->var, node->tok, 0);
+  emit("        LDA %s", operand);
+  emit("        INCA %ld", change);
+  emit("        STA %s", operand);
+  return true;
+}
+
 static bool simple_scalar_rhs(Node *node) {
   node = integer_operand(node);
   if (node->kind == ND_CAST && node->ty->kind == TY_INT &&
@@ -1723,7 +1781,8 @@ static bool scalar_compound_update(Node *node) {
 }
 
 static void expr(Node *node) {
-  if (optimize && (constant_compound_update(node) || scalar_compound_update(node)))
+  if (optimize && (constant_compound_update(node) || scalar_compound_update(node) ||
+                   pointer_compound_update(node)))
     return;
   if (node->kind == ND_COMMA) {
     expr(node->lhs);
@@ -1760,6 +1819,13 @@ static void expr(Node *node) {
     emit("L%d     NOP", end);
     return;
   }
+  Node *pointer = optimize ? pointer_comparison_operand(node) : NULL;
+  if (pointer) {
+    expr(node->lhs);
+    comparison(node->kind == ND_EQ ? "JE" : "JNE",
+               object_operand(pointer->var, pointer->tok, 0));
+    return;
+  }
   switch (node->kind) {
   case ND_NUM:
     if (node->val < -1073741823LL || node->val > 1073741823LL)
@@ -1768,10 +1834,11 @@ static void expr(Node *node) {
     return;
   case ND_VAR:
   case ND_DEREF:
-    if (optimize && node->ty->kind == TY_INT) {
+    if (optimize && (node->ty->kind == TY_INT || node->ty->kind == TY_PTR)) {
       Obj *array;
       Node *index;
-      if (int_array_index(node, &array, &index)) {
+      if (int_array_index(node, &array, &index) ||
+          pointer_array_index(node, &array, &index)) {
         int constant_index;
         if (constant_int_index(array, index, &constant_index)) {
           emit("        LDA %s", object_operand(array, node->tok, constant_index));
@@ -1814,6 +1881,23 @@ static void expr(Node *node) {
     address(node->lhs);
     return;
   case ND_ASSIGN:
+    if (optimize && node->ty->kind == TY_PTR) {
+      Obj *array, *variable;
+      Node *index;
+      int offset;
+      Node *value = strip_address_casts(node->rhs);
+      if (pointer_array_index(node->lhs, &array, &index) &&
+          (value->kind == ND_VAR && value->ty->kind == TY_PTR) &&
+          (constant_int_index(array, index, &offset) ||
+           int_index_parts(array, index, &variable, &offset))) {
+        expr(node->rhs);
+        char *operand = constant_int_index(array, index, &offset) ?
+                        object_operand(array, node->tok, offset) :
+                        indexed_int_address(array, index, node->tok);
+        emit("        STA %s", operand);
+        return;
+      }
+    }
     if (optimize && node->ty->kind == TY_INT) {
       Obj *array;
       Node *index;
@@ -1930,13 +2014,15 @@ static void expr(Node *node) {
   case ND_LOGOR: {
     int decisive = label(), end = label();
     char *jump = node->kind == ND_LOGAND ? "JAZ" : "JANZ";
-    if (node->lhs->ty->kind == TY_LONG)
+    if ((optimize && pointer_comparison_operand(node->lhs)) ||
+        node->lhs->ty->kind == TY_LONG)
       branch_condition(node->lhs, decisive, node->kind == ND_LOGOR);
     else {
       expr(node->lhs);
       emit("        %s L%d", jump, decisive);
     }
-    if (node->rhs->ty->kind == TY_LONG)
+    if ((optimize && pointer_comparison_operand(node->rhs)) ||
+        node->rhs->ty->kind == TY_LONG)
       branch_condition(node->rhs, decisive, node->kind == ND_LOGOR);
     else {
       expr(node->rhs);
@@ -2092,9 +2178,19 @@ static void expr(Node *node) {
 }
 
 static void expr_discard(Node *node) {
-  if (constant_compound_update(node) || scalar_compound_update(node))
+  if (constant_compound_update(node) || scalar_compound_update(node) ||
+      pointer_compound_update(node))
     return;
   add_type(node);
+  Node *pointer_value = strip_address_casts(node);
+  if (pointer_value->kind == ND_ADD && pointer_value->ty->kind == TY_PTR) {
+    Node *step = strip_address_casts(pointer_value->rhs);
+    if (step->kind == ND_MUL &&
+        integer_operand(step->lhs)->kind == ND_NUM &&
+        integer_operand(step->rhs)->kind == ND_NUM &&
+        pointer_compound_update(strip_address_casts(pointer_value->lhs)))
+      return;
+  }
   Node *value = integer_operand(node);
   if (value->kind == ND_ADD) {
     Node *step = integer_operand(value->rhs);
@@ -2294,6 +2390,14 @@ static void branch_condition(Node *node, int target, bool when_true) {
     }
     Node *rhs = integer_operand(node->rhs);
     Node *lhs = integer_operand(node->lhs);
+    Node *pointer = pointer_comparison_operand(node);
+    if (pointer) {
+      expr(node->lhs);
+      emit("        CMPA %s", object_operand(pointer->var, pointer->tok, 0));
+      bool equal = (node->kind == ND_EQ) == when_true;
+      emit("        %s L%d", equal ? "JE" : "JNE", target);
+      return;
+    }
     if ((node->kind == ND_EQ || node->kind == ND_NE) &&
         rhs->kind == ND_NUM && rhs->val == 0 && lhs->kind == ND_MOD) {
       for (Node *operand = node->lhs; operand != lhs; operand = operand->lhs)
@@ -2942,7 +3046,8 @@ static void stmt(Node *node) {
       source_comment(code, node->then->block_close);
     emit("L%d     NOP", cont);
     add_type(node->cond);
-    if (node->cond->ty->kind == TY_LONG)
+    if ((optimize && pointer_comparison_operand(node->cond)) ||
+        node->cond->ty->kind == TY_LONG)
       branch_condition(node->cond, begin, true);
     else {
       expr(node->cond);

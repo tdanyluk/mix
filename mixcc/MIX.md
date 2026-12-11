@@ -155,9 +155,13 @@ cannot observe the old value.
 Negative one-word integer literals and conditional-expression branches are
 lowered directly.
 Discarded postfix integer updates avoid computing their old value.
+Eligible small constant-step updates of pointer variables use direct byte-address arithmetic;
+discarded postfix updates do not compute the old value. Pointer equality and
+inequality tests against pointer variables can branch directly.
 Loop conditions that are positive one-word integer literals do not generate a test.
 Integer array accesses with a variable index plus an in-array constant offset
 use indexed word operands; comparisons can branch directly on those operands.
+Pointer arrays also use indexed word operands for reads and simple stores.
 Unused compiler-generated static temporaries do not reserve storage.
 With `-O2`, eligible two-iteration loops with constant bounds are unrolled, specializing
 array accesses by their loop index. Loops with calls, indirect accesses, or

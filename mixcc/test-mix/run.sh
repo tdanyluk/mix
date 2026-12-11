@@ -93,6 +93,34 @@ run bool-wide 0000000001
 run functions 0000000001
 run function-pointer 0000000001
 run function-pointer-extra 0000000001
+run pointer-opt 0000000001
+run pointer-update-alias 0000000001
+for opt in -O1 -O2; do
+  ./mixcc "$opt" test-mix/pointer-opt.c > "$tmp/test-program.mixal"
+  if ! awk '
+    /^\* [0-9]+: int walk\(/ { inside = 1; next }
+    inside && /^\* [0-9]+: } \/\/ walk$/ { found = 1; inside = 0 }
+    inside && / CMPA / { compare = 1 }
+    inside && / INCA 5$/ { increment = 1 }
+    inside && / (DIV|MUL|DEC6|INC6) / { extra = 1 }
+    END { exit !(found && compare && increment && !extra) }
+  ' "$tmp/test-program.mixal"; then
+    echo "pointer-opt ($opt): expected direct pointer comparison and increment" >&2
+    exit 1
+  fi
+  if ! awk '
+    /^\* [0-9]+: int setget\(/ { inside = 1; next }
+    inside && /^\* [0-9]+: } \/\/ setget$/ { found = 1; inside = 0 }
+    inside && / STA POINTERS,1$/ { store = 1 }
+    inside && / LDA POINTERS,1$/ { load = 1 }
+    inside && / LDA POINTERS\+1,1$/ { offset = 1 }
+    inside && / (DIV|MUL) / { extra = 1 }
+    END { exit !(found && store && load && offset && !extra) }
+  ' "$tmp/test-program.mixal"; then
+    echo "pointer-opt ($opt): expected indexed pointer array accesses" >&2
+    exit 1
+  fi
+done
 run unsigned-int 0000000001
 run bsearch 0000000001
 run bsearch-large 0000000001
