@@ -59,6 +59,34 @@ static bool uses_symbol(char *line, char *name) {
   return false;
 }
 
+static bool uses_operand(char *text, char *name) {
+  size_t len = strlen(name);
+  for (char *line = text; *line;) {
+    char *end = strchr(line, '\n');
+    if (!end)
+      end = line + strlen(line);
+    if (*line != '*') {
+      char *p = line;
+      if (p < end && !isspace((unsigned char)*p))
+        while (p < end && !isspace((unsigned char)*p))
+          p++;
+      while (p < end && isspace((unsigned char)*p))
+        p++;
+      while (p < end && !isspace((unsigned char)*p))
+        p++;
+      while (p < end && isspace((unsigned char)*p))
+        p++;
+      for (char *q = p; (size_t)(end - q) >= len; q++)
+        if ((q == p || !isalnum((unsigned char)q[-1])) &&
+            !strncmp(q, name, len) &&
+            (q + len == end || !isalnum((unsigned char)q[len])))
+          return true;
+    }
+    line = *end ? end + 1 : end;
+  }
+  return false;
+}
+
 static bool preserves_accumulator(char *line) {
   char *ops[] = {"CMPA", "JAZ", "JANZ", "JAN", "JANN", "JAP", "JANP",
                  "JE", "JNE", "JL", "JLE", "JG", "JGE"};
@@ -3401,6 +3429,10 @@ static bool used_static_local(Obj *var, char *body) {
          uses_symbol(body, object_label(var));
 }
 
+static bool used_global(Obj *var, char *body) {
+  return !optimize || !var->is_static || uses_operand(body, object_label(var));
+}
+
 static void reset_codegen(void) {
   code = NULL;
   constants = NULL;
@@ -3514,7 +3546,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   for (Constant *c = constants; c; c = c->next)
     image_words++;
   for (Obj *v = program; v; v = v->next) {
-    if (v->is_function || !v->is_definition || v->init_data)
+    if (v->is_function || !v->is_definition || v->init_data || !used_global(v, body))
       continue;
     check_type(v->ty, v->tok);
     int words = (v->ty->size + 4) / 5;
@@ -3552,7 +3584,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     fprintf(out, "%s      CON %ld\n", c->name, c->value);
   last_source_line = NULL;
   for (Obj *v = program; v; v = v->next) {
-    if (v->is_function || !v->is_definition || v->init_data)
+    if (v->is_function || !v->is_definition || v->init_data || !used_global(v, body))
       continue;
     int words = (v->ty->size + 4) / 5;
     if (v->tok)

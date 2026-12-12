@@ -137,6 +137,23 @@ run bsearch-reentrant 0000000001
 run parameter-slots 0000000001
 run static-leaf 0000000001
 run unused-static 0000000001
+run unused-static-vars 0000000001
+./mixcc test-mix/unused-static-vars.c > "$tmp/test-program.mixal"
+for size in 17 19 23 29 31; do
+  if ! grep -Eq " ORIG \\*\\+$size\$" "$tmp/test-program.mixal"; then
+    echo "unused-static-vars: default compilation removed static storage" >&2
+    exit 1
+  fi
+done
+for opt in -O1 -O2; do
+  ./mixcc "$opt" test-mix/unused-static-vars.c > "$tmp/test-program.mixal"
+  if grep -Eq ' ORIG \*\+(17|19|23|29|31)$' "$tmp/test-program.mixal" ||
+     ! grep -Eq '^PUBLICBUFF +ORIG \*\+2$' "$tmp/test-program.mixal" ||
+     ! grep -Eq '^LIVEBUFFER +ORIG \*\+3$' "$tmp/test-program.mixal"; then
+    echo "unused-static-vars ($opt): incorrect static storage elimination" >&2
+    exit 1
+  fi
+done
 ./mixcc test-mix/unused-static.c > "$tmp/test-program.mixal"
 if ! grep -Fq 'static int unused(void)' "$tmp/test-program.mixal"; then
   echo "unused-static: default compilation should retain static functions" >&2

@@ -179,6 +179,7 @@ Addresses of indexed word-array elements and stores using eligible postfix
 indices use direct word indexing instead of converting through byte pointers.
 Unused compiler-generated static temporaries do not reserve storage.
 Before code generation, `-O1` removes unreferenced static functions.
+It also omits static variables not referenced by generated instructions.
 After code generation, `-O1` optimizes each function's MIXAL using register
 liveness: it removes dead register loads and stores that are overwritten
 before being read, reuses register contents, merges stack pointer adjustments,
