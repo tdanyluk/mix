@@ -7,8 +7,8 @@
 #include "stdarg.h"
 
 typedef int FILE;
-#define stdin (FILE *)0
-#define stdout (FILE *)1
+#define stdin ((FILE *)0)
+#define stdout ((FILE *)1)
 #define EOF (-1)
 
 static char __stdio_input[TERM_BUF_CHARS];
