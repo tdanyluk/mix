@@ -16,6 +16,7 @@ char to_char(int i) {
     case 5: return 'v';
     case 6: return '.';
   }
+  printf("error\n");
   exit(1);
 }
 
@@ -29,6 +30,7 @@ int to_int(char c) {
     case 'v': return 5;
     case '.': return 6;
   }
+  printf("error\n");
   exit(1);
 }
 
