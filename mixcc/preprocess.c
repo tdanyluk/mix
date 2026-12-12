@@ -1200,6 +1200,11 @@ Token *preprocess(Token *tok) {
   if (cond_incl)
     error_tok(cond_incl->tok, "unterminated conditional directive");
   convert_pp_tokens(tok);
+#ifdef MIX_TARGET
+  for (Token *t = tok; t; t = t->next)
+    if (t->kind == TK_STR)
+      mix_convert_string(t);
+#endif
   join_adjacent_string_literals(tok);
 
   for (Token *t = tok; t; t = t->next)

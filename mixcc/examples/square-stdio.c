@@ -5,6 +5,5 @@ int main(void) {
   printf("N=");
   if (scanf("%d", &n) != 1)
     return 1;
-  printf("N**2=%d\n", n * n);
-  return 0;
+  return printf("N**2=%d\n", n * n) < 0;
 }

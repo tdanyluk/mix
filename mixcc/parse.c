@@ -105,10 +105,6 @@ static char *cont_label;
 static Node *current_switch;
 
 static Obj *builtin_alloca;
-#ifdef MIX_TARGET
-static bool mix_format_literal;
-#endif
-
 static bool is_typename(Token *tok);
 static Type *declspec(Token **rest, Token *tok, VarAttr *attr);
 static Type *typename(Token **rest, Token *tok);
@@ -1261,10 +1257,6 @@ static void union_initializer(Token **rest, Token *tok, Initializer *init) {
 //             | struct-initializer | union-initializer
 //             | assign
 static void initializer2(Token **rest, Token *tok, Initializer *init) {
-#ifdef MIX_TARGET
-  if (tok->kind == TK_STR)
-    error_tok(tok, "string literals are only supported as printf/scanf formats on MIX");
-#endif
   if (init->ty->kind == TY_ARRAY && tok->kind == TK_STR) {
     string_initializer(rest, tok, init);
     return;
@@ -3021,14 +3013,39 @@ static Node *postfix(Token **rest, Token *tok) {
 }
 
 #ifdef MIX_TARGET
-static bool mix_has_comma(Node *node) {
-  return node && (node->kind == ND_COMMA || mix_has_comma(node->lhs) ||
-                  mix_has_comma(node->rhs) || mix_has_comma(node->cond) ||
-                  mix_has_comma(node->then) || mix_has_comma(node->els));
-}
+static void mix_check_format(Node *fmt, Node *arg, bool scan) {
+  while (fmt->kind == ND_CAST)
+    fmt = fmt->lhs;
+  if (fmt->kind != ND_VAR || !fmt->var->mix_string_literal)
+    return;
 
-static bool mix_constant_equals(Node *node, int value) {
-  return !mix_has_comma(node) && is_const_expr(node) && eval(node) == value;
+  unsigned char *p = (unsigned char *)fmt->var->init_data;
+  char *alphabet = " ABCDEFGHI~JKLMNOPQR[#STUVWXYZ0123456789.,()+-*/=$<>@;:'";
+  int percent = strchr(alphabet, '[') - alphabet;
+  int decimal = strchr(alphabet, 'D') - alphabet;
+  int character = strchr(alphabet, 'C') - alphabet;
+  while (*p != 63) {
+    if (*p++ != percent)
+      continue;
+    int conversion = *p++;
+    if (conversion == percent)
+      continue;
+    if (conversion != decimal && conversion != character)
+      error_tok(fmt->tok, "unsupported MIX format conversion");
+    if (!arg)
+      error_tok(fmt->tok, "not enough arguments for MIX format");
+    Type *ty = arg->ty;
+    if (scan) {
+      if (ty->kind != TY_PTR ||
+          (conversion == decimal ? ty->base->kind != TY_INT || ty->base->is_unsigned :
+           ty->base->kind != TY_CHAR))
+        error_tok(arg->tok, "incorrect pointer type for MIX scanf conversion");
+    } else if ((ty->kind != TY_INT || ty->is_unsigned) &&
+               ty->kind != TY_CHAR && ty->kind != TY_BOOL) {
+      error_tok(arg->tok, "MIX printf conversion requires an int");
+    }
+    arg = arg->next;
+  }
 }
 #endif
 
@@ -3050,16 +3067,7 @@ static Node *funcall(Token **rest, Token *tok, Node *fn) {
     if (cur != &head)
       tok = skip(tok, ",");
 
-#ifdef MIX_TARGET
-    bool saved_format_literal = mix_format_literal;
-    mix_format_literal = cur == &head && fn->kind == ND_VAR &&
-      fn->var->is_function &&
-      !strcmp(fn->var->name, "printf");
-#endif
     Node *arg = assign(&tok, tok);
-#ifdef MIX_TARGET
-    mix_format_literal = saved_format_literal;
-#endif
     add_type(arg);
 
     if (!param_ty && !ty->is_variadic)
@@ -3074,6 +3082,14 @@ static Node *funcall(Token **rest, Token *tok, Node *fn) {
       // arguments are promoted to double.
       arg = new_cast(arg, ty_double);
     }
+#ifdef MIX_TARGET
+    else if (arg->ty->kind == TY_CHAR || arg->ty->kind == TY_BOOL)
+      arg = new_cast(arg, ty_int);
+    else if (arg->ty->kind == TY_ARRAY)
+      arg = new_cast(arg, pointer_to(arg->ty->base));
+    else if (arg->ty->kind == TY_FUNC)
+      arg = new_cast(arg, pointer_to(arg->ty));
+#endif
 
     cur = cur->next = arg;
   }
@@ -3083,51 +3099,8 @@ static Node *funcall(Token **rest, Token *tok, Node *fn) {
 
 #ifdef MIX_TARGET
   if (fn->kind == ND_VAR && fn->var->is_function &&
-      (!strcmp(fn->var->name, "printf") || !strcmp(fn->var->name, "fgets"))) {
-    bool printing = !strcmp(fn->var->name, "printf");
-    Node *arg = head.next;
-    Node *count = NULL;
-    char *helper_name;
-    if (printing) {
-      Node *fmt = arg;
-      while (fmt && fmt->kind == ND_CAST)
-        fmt = fmt->lhs;
-      if (!fmt || fmt->kind != ND_VAR || fmt->tok->kind != TK_STR ||
-          fmt->var->ty->kind != TY_ARRAY || fmt->var->ty->array_len != 4 ||
-          !fmt->var->init_data || memcmp(fmt->var->init_data, "%d\n", 4) ||
-          !arg->next || arg->next->next)
-        error_tok(fn->tok, "MIX supports only printf(\"%%d\\n\", int)");
-      arg = arg->next;
-      if ((arg->ty->kind != TY_INT || arg->ty->is_unsigned) &&
-          arg->ty->kind != TY_CHAR && arg->ty->kind != TY_BOOL)
-        error_tok(arg->tok, "printf %%d requires an int");
-      helper_name = "__printf_d";
-    } else {
-      if (!arg || !arg->next || !arg->next->next || arg->next->next->next ||
-          !mix_constant_equals(arg->next->next, 0))
-        error_tok(fn->tok, "MIX supports only fgets(buffer, count, stdin)");
-      count = arg->next;
-      helper_name = "__fgets_stdin";
-    }
-
-    Obj *helper = find_func(helper_name);
-    if (!helper || !helper->is_definition || !helper->ty->params ||
-        (printing ? helper->ty->params->next != NULL :
-         !helper->ty->params->next || helper->ty->params->next->next))
-      error_tok(fn->tok, "include <stdio.h> for MIX stdio support");
-    arg->next = NULL;
-    head.next = new_cast(arg, helper->ty->params);
-    if (count) {
-      count->next = NULL;
-      head.next->next = new_cast(count, helper->ty->params->next);
-    }
-    fn = new_var_node(helper, fn->tok);
-    ty = helper->ty;
-    if (current_fn)
-      strarray_push(&current_fn->refs, helper->name);
-    else
-      helper->is_root = true;
-  }
+      head.next && (!strcmp(fn->var->name, "printf") || !strcmp(fn->var->name, "scanf")))
+    mix_check_format(head.next, head.next->next, !strcmp(fn->var->name, "scanf"));
 #endif
 
   *rest = skip(tok, ")");
@@ -3326,11 +3299,10 @@ static Node *primary(Token **rest, Token *tok) {
   }
 
   if (tok->kind == TK_STR) {
-#ifdef MIX_TARGET
-    if (!mix_format_literal)
-      error_tok(tok, "string literals are only supported as printf formats on MIX");
-#endif
     Obj *var = new_string_literal(tok->str, tok->ty);
+#ifdef MIX_TARGET
+    var->mix_string_literal = true;
+#endif
     *rest = tok->next;
     return new_var_node(var, tok);
   }
@@ -3477,7 +3449,11 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr) {
   fn->params = locals;
 
   if (ty->is_variadic)
+#ifdef MIX_TARGET
+    fn->va_area = new_lvar("__va_area__", pointer_to(ty_int));
+#else
     fn->va_area = new_lvar("__va_area__", array_of(ty_char, 136));
+#endif
   fn->alloca_bottom = new_lvar("__alloca_size__", pointer_to(ty_char));
 
 #ifdef MIX_TARGET

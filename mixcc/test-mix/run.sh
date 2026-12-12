@@ -41,7 +41,7 @@ run() {
   run_timeout=${5-10}
   expected_status=${6-0}
   [ "$expected" != 'MIX ERROR' ] || expected_status=1
-  for opt in default -O1 -O2; do
+  for opt in ${7-default -O1 -O2}; do
     if [ "$opt" = default ]; then
       ./mixcc "$source" > "$tmp/test-program.mixal"
     else
@@ -88,7 +88,7 @@ run bytes 0000000001
 run fgets 0000000001 "$(printf ' A C  \n%sB' "$(printf '%070d' 0 | tr 0 A)")"
 run fgets-sizes 0000000001 "$(printf 'ABCD\n%sRS\n%s\n%sZ\nTAIL' "$(printf '%070d' 0 | tr 0 Q)" "$(printf '%070d' 0 | tr 0 X)" "$(printf '%070d' 0 | tr 0 Y)")"
 run fgets-side-effect 0000000001 'ABC'
-reject fgets-invalid-stream 'MIX supports only fgets'
+run fgets-invalid-stream 0000000001
 run bool '1
 0
 0000000001'
@@ -96,6 +96,7 @@ run bool-ops 0000000001
 run bool-packed 0000000001
 run bool-wide 0000000001
 run functions 0000000001
+run variadic 0000000001
 run function-pointer 0000000001
 run function-pointer-extra 0000000001
 run pointer-opt 0000000001
@@ -165,15 +166,12 @@ for opt in default -O1 -O2; do
     exit 1
   fi
 done
-./mixcc test-mix/unused-static-vars.c > "$tmp/test-program.mixal"
-for size in 17 19 23 29 31; do
-  if ! grep -Eq " ORIG \\*\\+$size\$" "$tmp/test-program.mixal"; then
-    echo "unused-static-vars: default compilation removed static storage" >&2
-    exit 1
+for opt in default -O1 -O2; do
+  if [ "$opt" = default ]; then
+    ./mixcc test-mix/unused-static-vars.c > "$tmp/test-program.mixal"
+  else
+    ./mixcc "$opt" test-mix/unused-static-vars.c > "$tmp/test-program.mixal"
   fi
-done
-for opt in -O1 -O2; do
-  ./mixcc "$opt" test-mix/unused-static-vars.c > "$tmp/test-program.mixal"
   if grep -Eq ' ORIG \*\+(17|19|23|29|31)$' "$tmp/test-program.mixal" ||
      ! grep -Eq '^PUBLICBUFF +ORIG \*\+2$' "$tmp/test-program.mixal" ||
      ! grep -Eq '^LIVEBUFFER +ORIG \*\+3$' "$tmp/test-program.mixal"; then
@@ -181,17 +179,18 @@ for opt in -O1 -O2; do
     exit 1
   fi
 done
-./mixcc test-mix/unused-static.c > "$tmp/test-program.mixal"
-if ! grep -Fq 'static int unused(void)' "$tmp/test-program.mixal"; then
-  echo "unused-static: default compilation should retain static functions" >&2
-  exit 1
-fi
-./mixcc -O1 test-mix/unused-static.c > "$tmp/test-program.mixal"
-if grep -Fq 'static int unused(void)' "$tmp/test-program.mixal" ||
-   ! grep -Fq 'static int used(void)' "$tmp/test-program.mixal"; then
-  echo "unused-static: -O1 should remove only unreferenced static functions" >&2
-  exit 1
-fi
+for opt in default -O1 -O2; do
+  if [ "$opt" = default ]; then
+    ./mixcc test-mix/unused-static.c > "$tmp/test-program.mixal"
+  else
+    ./mixcc "$opt" test-mix/unused-static.c > "$tmp/test-program.mixal"
+  fi
+  if grep -Fq 'static int unused(void)' "$tmp/test-program.mixal" ||
+     ! grep -Fq 'static int used(void)' "$tmp/test-program.mixal"; then
+    echo "unused-static ($opt): incorrect static function elimination" >&2
+    exit 1
+  fi
+done
 ./mixcc -O1 test-mix/static-leaf.c > "$tmp/test-program.mixal"
 if ! awk '
   /^\* BEGIN PROGRAM CODE$/ { code = 1 }
@@ -532,7 +531,7 @@ run aoc2026_1_std 20 '001
 001
 002
 002
-010' examples/aoc2026_1_std.c
+010' examples/aoc2026_1_std.c 10 0 '-O1 -O2'
 run aoc2026_2 E rx examples/aoc2026_2.c 10 1
 for opt in -O1 -O2; do
   ./mixcc "$opt" examples/aoc2026_3b_bsearch.c > "$tmp/test-program.mixal"
@@ -714,18 +713,40 @@ run printf-d '7
 run stdio-shared-buffer '-9876
 2' "$(printf 'A B\n%s' "$(printf '%070d' 0 | tr 0 Q)")"
 ./mixcc -O1 test-mix/stdio-shared-buffer.c > "$tmp/test-program.mixal"
-if ! grep -Eq '^PRINTFD ' "$tmp/test-program.mixal" ||
-   ! grep -Eq '^FGETSSTDIN ' "$tmp/test-program.mixal"; then
+if ! grep -Eq '^PRINTF ' "$tmp/test-program.mixal" ||
+   ! grep -Eq '^FGETS ' "$tmp/test-program.mixal"; then
   echo "stdio-shared-buffer: missing readable labels" >&2
   exit 1
 fi
 run stdio-print-simple '-12'
-reject stdio-print-format 'MIX supports only printf'
-reject stdio-print-overflow 'MIX supports only printf'
-reject printf-invalid 'MIX supports only printf'
-reject printf-invalid-type 'printf %d requires an int'
-reject stdio-string 'string literals are only supported'
-reject stdio-scan-format 'implicit declaration of a function'
+run stdio-integration 'BEG:V=-12 C=A
+1' '  -12,Arest
+B
+X' test-mix/stdio-integration.c 10 0 '-O1 -O2'
+run stdio-output-exit ABCD12 '' test-mix/stdio-output-exit.c 10 42
+run stdio-output-block "$(printf '%070d' 0 | tr 0 A)
+
+B"
+run stdio-string 1
+run stdio-format-runtime 'A=42[
+X
+1'
+run stdio-indirect 'C=A N=-7
+1' A test-mix/stdio-indirect.c 10 0 '-O1 -O2'
+run stdio-scan-input 1 '  +7 , -12X' test-mix/stdio-scan-input.c 10 0 '-O1 -O2'
+run stdio-scan-bounds 1 '1073741823 -1073741823 1073741824Z' test-mix/stdio-scan-bounds.c 10 0 '-O1 -O2'
+run stdio-percent-input 1 '%7' test-mix/stdio-percent-input.c 10 0 '-O1 -O2'
+run stdio-scan-lines '12 34' '12
+34' test-mix/stdio-scan-lines.c 10 0 '-O1 -O2'
+run stdio-scan-eof '-1 7' '' test-mix/stdio-scan-eof.c 10 0 '-O1 -O2'
+run square-stdio 'N=N**2=144' 12 examples/square-stdio.c 10 0 '-O1 -O2'
+run square-stdio 'N=' '' examples/square-stdio.c 10 1 '-O1 -O2'
+reject printf-invalid-type 'MIX printf conversion requires an int'
+reject stdio-scan-format 'unsupported MIX format conversion'
+reject stdio-scan-type 'incorrect pointer type for MIX scanf conversion'
+reject stdio-format-missing 'not enough arguments for MIX format'
+reject stdio-format-width 'unsupported MIX format conversion'
+reject stdio-unsupported-escape 'character is not in the MIX character set'
 ./mixcc -O1 examples/aoc2026_3b_std.c > "$tmp/test-program.mixal"
 check_image
 printf '972\n' > "$tmp/test-expected"

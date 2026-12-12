@@ -54,14 +54,14 @@ This reference covers the `mixcc` target, not host chibicc. See
 - `signed` is rejected, including `signed char` and `signed int`.
 - `short`, `long` (other than `long long`), unsigned `long long`, floating
   point, enums, structs, unions, atomic and complex types are unsupported.
-- Bit-fields, bitwise operators, variable-length arrays, variadic functions,
+- Bit-fields, bitwise operators, variable-length arrays,
   thread-local declarations, and global initializers are unsupported.
 - MIX characters are not ASCII: `'A'` is 1, `'0'` is 30, and space is 0.
   MIX has no lowercase letters.
-- The `fgets` subset uses synthetic `'\n'` = 62 and `'\0'` = 63; its buffers
-  are not standard C strings. Numeric zero does not match that `'\0'`.
-- String literals are unsupported except for the supported `printf` format.
-  The included `stdio.h` is a restricted implementation, not a full library.
+- Strings use synthetic `'\n'` = 62 and `'\0'` = 63. Numeric zero is a
+  space and does not match `'\0'`. The `%` character aliases `[`.
+- The included `stdio.h` supports terminal input and output and `%d`, `%c`,
+  and `%%` formatting, not the full standard library.
 - `<stddef.h>` defines `size_t` as `unsigned int` and `NULL` as `((void *)0)`.
 - There is no linker; called functions and global objects must be defined in
   the same source file, except for builtins. Separate `extern` declarations

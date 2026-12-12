@@ -260,6 +260,43 @@ static Token *read_string_literal(char *start, char *quote) {
   return tok;
 }
 
+#ifdef MIX_TARGET
+void mix_convert_string(Token *tok) {
+  if (tok->ty->base->kind != TY_CHAR)
+    error_tok(tok, "wide string literals are not supported on MIX");
+
+  char *p = strchr(tok->loc, '"') + 1;
+  char *end = string_literal_end(p);
+  int i = 0;
+  while (p < end) {
+    bool escaped = *p == '\\';
+    bool numeric = escaped && (p[1] == 'x' || ('0' <= p[1] && p[1] <= '7'));
+    bool null_escape = escaped && p[1] == '0' && !(p[2] >= '0' && p[2] <= '7');
+    int c = escaped ? read_escaped_char(&p, p + 1) : (unsigned char)*p++;
+    if (null_escape)
+      c = 63;
+    else if (numeric) {
+      if (c > 63)
+        error_tok(tok, "string escape is outside the MIX character range");
+    } else if (c == '\n')
+      c = 62;
+    else {
+      char *mix_chars = " ABCDEFGHI~JKLMNOPQR[#STUVWXYZ0123456789.,()+-*/=$<>@;:'";
+      if (c == '%')
+        c = '[';
+      if (c >= 'a' && c <= 'z')
+        c -= 'a' - 'A';
+      char *ch = c < 128 ? strchr(mix_chars, c) : NULL;
+      if (!ch)
+        error_tok(tok, "character is not in the MIX character set");
+      c = ch - mix_chars;
+    }
+    tok->str[i++] = c;
+  }
+  tok->str[i] = 63;
+}
+#endif
+
 // Read a UTF-8-encoded string literal and transcode it in UTF-16.
 //
 // UTF-16 is yet another variable-width encoding for Unicode. Code
@@ -345,6 +382,8 @@ static Token *read_char_literal(char *start, char *quote, Type *ty) {
     c = 62;
   } else if (c != 0) {
     char *mix_chars = " ABCDEFGHI~JKLMNOPQR[#STUVWXYZ0123456789.,()+-*/=$<>@;:'";
+    if (c == '%')
+      c = '[';
     if (c >= 'a' && c <= 'z')
       c -= 'a' - 'A';
     char *ch = c < 128 ? strchr(mix_chars, c) : NULL;

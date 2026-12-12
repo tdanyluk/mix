@@ -58,27 +58,43 @@ the last line ends in a newline. Reading again after that block reports an
 error. This is an emulator convention, not a standard MIX EOF indicator: `in`
 cannot distinguish EOF from an actual blank line.
 
-`fgets(buffer, count, stdin)` is rewritten to the terminal-only helper
-`__fgets_stdin(buffer, count)`. The count may be dynamic; the stream must be
-`stdin`. Input is buffered across calls, which return at most `count - 1`
-characters and append `'\0'`. A count of 1 returns an empty string without
-reading input; a nonpositive count returns `NULL` without changing the buffer.
+`<stdio.h>` provides terminal-only `getchar`, `ungetc`, `fgets`, `scanf`,
+`putchar`, `fputs`, and `printf`. Input calls share one buffer and a single
+pushback slot. `ungetc` accepts only `stdin`, and `EOF` is -1. `fgets` accepts
+only `stdin`, returns at most `count - 1` characters and appends `'\0'`.
+A count of 1 returns an empty string without reading input; a nonpositive
+count returns `NULL` without changing the buffer.
 Blank or space-only blocks are treated as EOF; at EOF, a call that has read
 no characters returns `NULL` without changing the buffer. Embedded spaces are
 preserved, but trailing spaces cannot be distinguished from padding. A short
 block gets a synthetic newline; full blocks are joined, so separate lines of
 exactly 70 characters can be collapsed together, and a final full block has no
-synthetic newline. `fgets` and `printf` use separate internal buffers. The
-synthetic `'\n'`
-and `'\0'` character literals have values 62 and 63 respectively; neither is a
-terminal character suitable for `out`. This `'\0'` is not zero, so these
-buffers are not standard C strings: numeric zero and other octal zero escapes
-do not match their terminator.
+synthetic newline.
 
-`#include <stdio.h>` supports only `printf("%d\n", value)`, rewritten to
-`__printf_d(value)`. The helper prints an `int` without zero padding and
-returns the character count including the newline. Other formats and `scanf`
-are not supported.
+Output calls share a separate buffer. `fputs` accepts only `stdout`. Output is
+emitted on newline, at 70 characters, or on normal return from `main` or
+`exit`; a partial block receives a terminal newline and loses trailing spaces.
+Fatal MIX halts do not flush. A prompt without a newline remains buffered even
+when input is requested.
+
+`printf` and `scanf` accept runtime formats containing literal characters,
+`%d`, `%c`, and `%%`, without flags, widths, or other conversions. `scanf`
+handles format whitespace, skips input whitespace before `%d` but not `%c`,
+and returns the number of assignments or `EOF` on input failure before an
+assignment. Formats given as string literals are checked at compile time for
+unsupported conversions, missing arguments, and argument types. Invalid
+runtime formats return `EOF` (or the number of assignments already made by
+`scanf`). As in C, using the wrong number or type of arguments with a runtime
+format is undefined. The functions are implemented in the header using
+`<stdarg.h>` and can also be called through function pointers.
+
+String literals use MIX characters and end in synthetic `'\0'` (63), while
+`'\n'` is 62. These values are not terminal characters, and numeric zero is a
+space, not a string terminator. `%` is an alias for `[` in character and string
+literals, as requested: `%%` outputs `[` on the MIX terminal, and a literal
+`[` in a format is indistinguishable from a conversion introducer. Lowercase
+letters map to uppercase. The bundled emulator also accepts `%` as `[` on
+terminal input. Only spaces and newlines are treated as whitespace.
 
 For an optimized example with `12` hardcoded, run
 [square-constant.sh](square-constant.sh), which compiles and runs
@@ -180,8 +196,8 @@ Pointer arrays also use indexed word operands for reads and simple stores.
 Addresses of indexed word-array elements and stores using eligible postfix
 indices use direct word indexing instead of converting through byte pointers.
 Unused compiler-generated static temporaries do not reserve storage.
-Before code generation, `-O1` removes unreferenced static functions.
-It also omits static variables not referenced by generated instructions.
+All optimization levels remove unreferenced static functions before code
+generation and omit static variables not referenced by generated instructions.
 After code generation, `-O1` optimizes each function's MIXAL using register
 liveness: it removes dead register loads and stores that are overwritten
 before being read, reuses register contents, merges stack pointer adjustments,
@@ -209,21 +225,27 @@ comparisons, `if`, `while`, `for`, `do`, `break`, `continue`, `goto`, and
 short-circuit logical expressions. `main` must take no arguments. The
 unsupported constructs include floating point, `short`,
 `long`, unsigned `long long`, structs, unions,
-enums, string literals outside the supported `printf` format, variable-length arrays, bitwise operators,
-variadic functions, and global initializers. Function pointers can reference
+enums, variable-length arrays, bitwise operators,
+and global initializers. Function pointers can reference
 functions defined in the same source file, but not MIX builtins. There is no
-standard C library or linker; called functions and global objects must be
+separately linked C library or linker; called functions and global objects must be
 defined in the same source file, except for the MIX builtins. References to
 globals through a separate `extern` declaration are not supported.
 
 `#include <stdlib.h>` provides standard-signature `bsearch` and `exit(int)`.
 The included `<stddef.h>` subset defines `size_t` as `unsigned int` and defines
-`NULL`. `exit` halts immediately with its argument in the accumulator.
+`NULL`. `exit` flushes pending stdio output and halts with its argument in the accumulator.
 Returning from `main` also halts with its return
 value in the accumulator; falling off the end returns zero. Other functions
 return normally. The bundled emulator uses the accumulator as its process exit
 status after `HLT` (on Unix, only the low eight bits are exposed). Assembly
 and simulation errors return a nonzero status.
+
+The compiler invokes the live `__mix_on_exit(void)` runtime hook on normal
+termination; stdio uses this hook to flush output. Larger programs using both
+formatted input and output may require `-O1` to leave enough stack space.
+The MIX `<stdarg.h>` supports `va_start`, `va_arg`, `va_copy`, and `va_end`
+for the target's supported scalar and pointer types.
 
 Signed `long long` occupies two words (ten bytes) and has a 60-bit magnitude.
 Its current support is limited to scalar values, assignment, addition,

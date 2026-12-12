@@ -22,6 +22,7 @@ static int next_id;
 static int return_label;
 static Obj *program;
 static Obj *current_function;
+static Obj *exit_hook;
 static HashMap labels;
 static int code_words;
 static bool optimize;
@@ -295,7 +296,7 @@ static char *object_operand(Obj *v, Token *tok, int word) {
   if (v->is_function)
     error_tok(tok, "function pointers are not supported");
   check_type(v->ty, tok);
-  if (!v->is_local && v->init_data)
+  if (!v->is_local && v->init_data && !v->mix_string_literal)
     error_tok(tok, "initialized data and string literals are not supported");
   if (v->is_local) {
     if (!v->mix_static_local)
@@ -953,7 +954,7 @@ static void address(Node *node) {
     if (node->var->is_function && !node->var->is_definition)
       error_tok(node->tok, "function %s has no definition", node->var->name);
     check_type(node->var->ty, node->tok);
-    if (!node->var->is_local && node->var->init_data)
+    if (!node->var->is_local && node->var->init_data && !node->var->mix_string_literal)
       error_tok(node->tok, "initialized data and string literals are not supported");
     emit("        ENTA %s", node->var->is_function ?
          object_label(node->var) : object_operand(node->var, node->tok, 0));
@@ -1039,22 +1040,37 @@ static long device_value(Node *node) {
   return node->val;
 }
 
+static int push_arguments(Node *arg, bool reverse) {
+  if (!arg)
+    return 0;
+  int n = reverse ? push_arguments(arg->next, true) : 0;
+  expr(arg);
+  if (reverse && arg->ty->kind == TY_LONG) {
+    emit("        STA TMPV");
+    emit("        STX TMPA");
+    emit("        LDA TMPA");
+    push();
+    emit("        LDA TMPV");
+    push();
+    n += 2;
+  } else {
+    push();
+    n++;
+    if (arg->ty->kind == TY_LONG) {
+      emit("        STX TMPA");
+      emit("        LDA TMPA");
+      push();
+      n++;
+    }
+  }
+  return n + (reverse ? 0 : push_arguments(arg->next, false));
+}
+
 static void call(Node *node, bool discard_result) {
   if (node->lhs->kind != ND_VAR || !node->lhs->var->is_function) {
     expr(node->lhs);
     push();
-    int n = 0;
-    for (Node *arg = node->args; arg; arg = arg->next) {
-      expr(arg);
-      push();
-      n++;
-      if (arg->ty->kind == TY_LONG) {
-        emit("        STX TMPA");
-        emit("        LDA TMPA");
-        push();
-        n++;
-      }
-    }
+    int n = push_arguments(node->args, node->func_ty->is_variadic);
     emit("        LD1 %d,6", n + 1);
     emit("        JMP 0,1");
     emit("        INC6 %d", n + 1);
@@ -1069,6 +1085,11 @@ static void call(Node *node, bool discard_result) {
         p->is_unsigned || p->next || !a || a->next)
       error_tok(node->tok, "exit must be declared as void (int) and called with one argument");
     expr(a);
+    if (exit_hook) {
+      push();
+      emit("        JMP %s", object_label(exit_hook));
+      pop();
+    }
     emit("        HLT");
     return;
   }
@@ -1144,8 +1165,6 @@ static void call(Node *node, bool discard_result) {
   }
   if (!fn->is_definition)
     error_tok(node->tok, "function %s has no definition", fn->name);
-  if (fn->ty->is_variadic)
-    error_tok(node->tok, "variadic functions are not supported");
   if (register_parameter(fn)) {
     expr(a);
     emit("        JMP %s", object_label(fn));
@@ -1153,18 +1172,7 @@ static void call(Node *node, bool discard_result) {
   }
   if (static_frame)
     main_uses_stack = true;
-  int n = 0;
-  for (; a; a = a->next) {
-    expr(a);
-    push();
-    n++;
-    if (a->ty->kind == TY_LONG) {
-      emit("        STX TMPA");
-      emit("        LDA TMPA");
-      push();
-      n++;
-    }
-  }
+  int n = push_arguments(a, node->func_ty->is_variadic);
   emit("        JMP %s", object_label(fn));
   if (n)
     emit("        INC6 %d", n);
@@ -1365,6 +1373,12 @@ static void wide_expr(Node *node) {
   case ND_VAR:
     emit("        LDA %s", object_operand(node->var, node->tok, 0));
     emit("        LDX %s", object_operand(node->var, node->tok, 1));
+    return;
+  case ND_DEREF:
+    expr(node->lhs);
+    word_address_to_index();
+    emit("        LDA 0,1");
+    emit("        LDX 1,1");
     return;
   case ND_ASSIGN:
     if (node->lhs->kind != ND_VAR)
@@ -3148,7 +3162,8 @@ static bool stack_free_leaf_body(Node *node) {
 }
 
 static bool register_parameter(Obj *fn) {
-  if (!optimize || !fn->is_definition || !fn->params || fn->params->next ||
+  if (!optimize || !fn->is_definition || fn->ty->is_variadic ||
+      !fn->params || fn->params->next ||
       fn->params->ty->kind != TY_INT || fn->params->ty->is_unsigned ||
       has_user_call(fn->body) || !stack_free_leaf_body(fn->body) ||
       function_address_taken(fn))
@@ -3162,11 +3177,10 @@ static bool register_parameter(Obj *fn) {
 static void function(Obj *fn) {
   current_function = fn;
   check_type(fn->ty->return_ty, fn->tok);
-  if (fn->ty->is_variadic)
-    error_tok(fn->tok, "variadic functions are not supported");
   void_return = fn->ty->return_ty->kind == TY_VOID;
   static_frame = direct_main && !strcmp(fn->name, "main");
-  bool leaf = optimize && !static_frame && !has_user_call(fn->body);
+  bool leaf = optimize && !static_frame && !fn->ty->is_variadic &&
+              !has_user_call(fn->body);
   int local_words = 0;
   for (Obj *v = fn->locals; v; v = v->next)
     if (v != fn->alloca_bottom)
@@ -3198,7 +3212,7 @@ static void function(Obj *fn) {
   int param_word = 0;
   for (Obj *p = fn->params; p; p = p->next) {
     if (direct_integer_parameter(fn, p))
-      p->offset = nparams + !leaf - param_word;
+      p->offset = fn->ty->is_variadic ? param_word + 2 : nparams + !leaf - param_word;
     param_word += p->ty->kind == TY_LONG ? 2 : 1;
   }
   frameless_parameters = leaf && !static_leaf && !words && nparams &&
@@ -3274,18 +3288,23 @@ static void function(Obj *fn) {
       i++;
       continue;
     }
-    emit("        LDA %d,5", nparams + !leaf - i);
+    int source = fn->ty->is_variadic ? i + 2 : nparams + !leaf - i;
+    emit("        LDA %d,5", source);
     if (byte_type(p->ty)) {
       emit("        STZ %d,5", p->offset);
       emit("        STA %d,5(1:1)", p->offset);
     } else if (p->ty->kind == TY_LONG) {
       emit("        STA %d,5", p->offset);
-      emit("        LDA %d,5", nparams + !leaf - i - 1);
+      emit("        LDA %d,5", source + (fn->ty->is_variadic ? 1 : -1));
       emit("        STA %d,5", p->offset + 1);
     } else {
       emit("        STA %d,5", p->offset);
     }
     i += p->ty->kind == TY_LONG ? 2 : 1;
+  }
+  if (fn->ty->is_variadic) {
+    emit("        ENTA %d,5", nparams + 2);
+    emit("        STA %d,5", fn->va_area->offset);
   }
   block_contents(fn->body);
   if (!optimize || (!void_return && !terminates(fn->body)))
@@ -3431,13 +3450,22 @@ static bool used_static_local(Obj *var, char *body) {
 
 static bool used_global(Obj *var, char *body) {
   return (!var->mix_owner || var->mix_owner->is_live) &&
-         (!optimize || !var->is_static || uses_operand(body, object_label(var)));
+         (!var->is_static || uses_operand(body, object_label(var)));
 }
 
 static void emit_storage(FILE *out, Obj *var) {
   if (var->tok)
     variable_comment(out, var);
-  fprintf(out, "%s      ORIG *+%d\n", object_label(var), (var->ty->size + 4) / 5);
+  if (!var->mix_string_literal) {
+    fprintf(out, "%s      ORIG *+%d\n", object_label(var), (var->ty->size + 4) / 5);
+    return;
+  }
+  for (int i = 0; i < var->ty->size; i += 5) {
+    long word = 0;
+    for (int j = 0; j < 5; j++)
+      word = word * 64 + (i + j < var->ty->size ? (unsigned char)var->init_data[i + j] : 0);
+    fprintf(out, "%s      CON %ld\n", i ? "" : object_label(var), word);
+  }
 }
 
 static void reset_codegen(void) {
@@ -3447,6 +3475,7 @@ static void reset_codegen(void) {
   next_id = return_label = code_words = static_local_words = 0;
   program = NULL;
   current_function = NULL;
+  exit_hook = NULL;
   labels = (HashMap){0};
   optimize = static_frame = main_uses_stack = main_referenced = false;
   direct_main = frameless_parameters = void_return = false;
@@ -3473,6 +3502,9 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     v->offset = label();
     if (v->is_function && v->is_definition && !strcmp(v->name, "main"))
       main_fn = v;
+    if (v->is_function && v->is_definition && v->is_live &&
+        !strcmp(v->name, "__mix_on_exit"))
+      exit_hook = v;
     if (v->is_definition && (v->is_function || v->ty->kind == TY_ARRAY))
       name_object(v);
   }
@@ -3482,7 +3514,8 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     if (fn->is_function && fn->is_definition && fn->is_live &&
         has_call(fn->body, main_fn))
       main_referenced = true;
-  direct_main = optimize && (!has_user_call(main_fn->body) || !main_referenced);
+  direct_main = optimize && !exit_hook &&
+                (!has_user_call(main_fn->body) || !main_referenced);
 
   char *body = NULL;
   size_t len = 0;
@@ -3552,7 +3585,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
           static_local_words -= (v->ty->size + 4) / 5;
 
   bool needs_startup = !direct_main || main_uses_stack;
-  int startup_words = needs_startup ? (direct_main ? 2 : 4) : 0;
+  int startup_words = needs_startup ? (direct_main ? 2 : 4 + 5 * !!exit_hook) : 0;
   int image_words = code_words + startup_words + static_local_words +
                     (!optimize || need_tmpa) + (!optimize || need_tmpv) +
                     (!optimize || need_tmpr) + need_tmpw + need_tmpi +
@@ -3560,7 +3593,8 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
   for (Constant *c = constants; c; c = c->next)
     image_words++;
   for (Obj *v = program; v; v = v->next) {
-    if (v->is_function || !v->is_definition || v->init_data || !used_global(v, body))
+    if (v->is_function || !v->is_definition ||
+        (v->init_data && !v->mix_string_literal) || !used_global(v, body))
       continue;
     check_type(v->ty, v->tok);
     int words = (v->ty->size + 4) / 5;
@@ -3598,7 +3632,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     fprintf(out, "%s      CON %ld\n", c->name, c->value);
   last_source_line = NULL;
   for (Obj *v = program; v; v = v->next) {
-    if (v->is_function || !v->is_definition || v->init_data ||
+    if (v->is_function || !v->is_definition || (v->init_data && !v->mix_string_literal) ||
         v->mix_owner || !used_global(v, body))
       continue;
     emit_storage(out, v);
@@ -3612,6 +3646,11 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
       fprintf(out, "        JMP START\n");
     else
       fprintf(out, "        JMP %s\n", object_label(main_fn));
+    if (!direct_main && exit_hook) {
+      fprintf(out, "        STA 0,6\n        DEC6 1\n");
+      fprintf(out, "        JMP %s\n", object_label(exit_hook));
+      fprintf(out, "        INC6 1\n        LDA 0,6\n");
+    }
     if (!direct_main)
       fprintf(out, "        HLT\n");
   }
@@ -3636,7 +3675,6 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
 }
 
 void mix_codegen(Obj *prog, FILE *out, int optimization_level) {
-  if (optimization_level >= 1)
-    mix_remove_unused_static_functions(prog);
+  mix_remove_unused_static_functions(prog);
   mix_codegen_pass(prog, out, optimization_level >= 1, optimization_level >= 2);
 }

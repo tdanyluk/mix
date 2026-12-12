@@ -104,6 +104,9 @@ File *new_file(char *name, int file_no, char *contents);
 Token *tokenize_string_literal(Token *tok, Type *basety);
 Token *tokenize(File *file);
 Token *tokenize_file(char *filename);
+#ifdef MIX_TARGET
+void mix_convert_string(Token *tok);
+#endif
 
 #define unreachable() \
   error("internal error at %s:%d", __FILE__, __LINE__)
@@ -134,6 +137,7 @@ struct Obj {
 #ifdef MIX_TARGET
   bool mix_static_local;
   bool mix_dead_unroll_index;
+  bool mix_string_literal;
   Obj *mix_owner;
 #endif
 
