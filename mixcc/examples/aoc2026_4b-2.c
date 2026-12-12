@@ -1,7 +1,10 @@
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 
-void exit(int status);
+char input_buffer[12];
+int buffer[2500];
+int multipliers[10];
 
 char to_char(int i) {
   switch (i) {
@@ -30,22 +33,14 @@ int to_int(char c) {
 }
 
 char get(const int* buffer, int i) {
-  int a = buffer[i / 10];
-  for (int j = 0; j < i % 10; j++) {
-    a /= 8;
-  }
-  a %= 8;
-  return to_char(a);
+  return to_char(buffer[i / 10] / multipliers[i % 10] % 8);
 }
 
 void set(int* buffer, int i, char cval) {
   int* p = &buffer[i / 10];
-  int old_val = to_int(get(buffer, i));
-  int new_val = to_int(cval);
-  for (int j = 0; j < i % 10; j++) {
-    old_val *= 8;
-    new_val *= 8;
-  }
+  int m = multipliers[i % 10];
+  int old_val = to_int(get(buffer, i)) * m;
+  int new_val = to_int(cval) * m;
   *p = *p - old_val + new_val;
 }
 
@@ -53,7 +48,7 @@ bool is_match(const int* buffer, int blen, int plen) {
   for (int j = 0; j < plen; j++) {
     char pj = get(buffer, j);
     int i;
-    for (int k = 1; (i=k * plen + j) < blen; k++) {
+    for (int k = 1; (i = k * plen + j) < blen; k++) {
       char bi = get(buffer, i);
       if (bi == '.') {
         // good
@@ -67,16 +62,11 @@ bool is_match(const int* buffer, int blen, int plen) {
   return true;
 }
 
-char input_buffer[12];
-int buffer[2500];
-int multipliers[10];
-
 int main(void) {
   int m = 1;
-  for(int i = 0;i<10;i++)
-  {
+  for (int i = 0; i < 10; i++) {
     multipliers[i] = m;
-    m*=8;
+    m *= 8;
   }
   int len = 0;
   while (fgets(input_buffer, sizeof input_buffer, stdin) != NULL) {
