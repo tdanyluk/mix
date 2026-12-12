@@ -1078,6 +1078,26 @@ static void call(Node *node, bool discard_result) {
   }
   Obj *fn = node->lhs->var;
   Node *a = node->args;
+  if (!strcmp(fn->name, "isspace")) {
+    Type *p = fn->ty->params;
+    if (fn->ty->is_variadic || fn->ty->return_ty->kind != TY_INT ||
+        fn->ty->return_ty->is_unsigned || !p || p->kind != TY_INT ||
+        p->is_unsigned || p->next)
+      error_tok(node->tok, "isspace must be declared as int (int)");
+    if (!a || a->next)
+      error_tok(node->tok, "isspace requires one argument");
+    int yes = label(), end = label();
+    expr(a);
+    emit("        CMPA %s", constant(0));
+    emit("        JE L%d", yes);
+    emit("        CMPA %s", constant(62));
+    emit("        JE L%d", yes);
+    emit("        ENTA 0");
+    emit("        JMP L%d", end);
+    emit("L%d     ENTA 1", yes);
+    emit("L%d     NOP", end);
+    return;
+  }
   if (!strcmp(fn->name, "exit")) {
     Type *p = fn->ty->params;
     if (fn->is_definition || fn->ty->is_variadic ||

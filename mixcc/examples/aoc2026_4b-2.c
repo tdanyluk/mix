@@ -1,8 +1,8 @@
+#include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-char input_buffer[12];
 int buffer[2500];
 int multipliers[10];
 
@@ -69,12 +69,10 @@ int main(void) {
     m *= 8;
   }
   int len = 0;
-  while (fgets(input_buffer, sizeof input_buffer, stdin) != NULL) {
-    for (int i = 0; i < sizeof input_buffer && input_buffer[i] != '\n' &&
-                    input_buffer[i] != '\0';
-         i++) {
-      set(buffer, len++, input_buffer[i]);
-    }
+  int c;
+  while ((c = getchar()) != EOF) {
+    if (!isspace((unsigned char)c))
+      set(buffer, len++, c);
   }
   int price;
   for (price = 1; price < len; price++) {

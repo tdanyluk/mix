@@ -95,6 +95,7 @@ run bool '1
 run bool-ops 0000000001
 run bool-packed 0000000001
 run bool-wide 0000000001
+run ctype '1'
 run functions 0000000001
 run variadic 0000000001
 run function-pointer 0000000001

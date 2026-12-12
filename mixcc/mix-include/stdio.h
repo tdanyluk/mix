@@ -1,6 +1,7 @@
 #ifndef MIX_STDIO_H
 #define MIX_STDIO_H
 
+#include "ctype.h"
 #include "mix.h"
 #include "stddef.h"
 #include "stdarg.h"
@@ -115,10 +116,6 @@ static char *fgets(char *str, int count, FILE *stream) {
   return str;
 }
 
-static int __stdio_space(int c) {
-  return c == ' ' || c == '\n';
-}
-
 static int __stdio_number(int value) {
   char digits[10];
   int length = 0;
@@ -175,12 +172,12 @@ static int scanf(const char *format, ...) {
   int assigned = 0;
   while (*format != '\0') {
     int c = *format++;
-    if (__stdio_space(c)) {
-      while (__stdio_space(*format))
+    if (isspace(c)) {
+      while (isspace(*format))
         format++;
       do {
         c = getchar();
-      } while (__stdio_space(c));
+      } while (isspace(c));
       if (c != EOF)
         ungetc(c, stdin);
       continue;
@@ -219,7 +216,7 @@ static int scanf(const char *format, ...) {
     int input;
     do {
       input = getchar();
-    } while (__stdio_space(input));
+    } while (isspace(input));
     if (input == EOF)
       return assigned ? assigned : EOF;
     int negative = 0;
