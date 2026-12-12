@@ -72,6 +72,7 @@ int main(int argc, char **argv) {
   define_macro("__SIZEOF_SIZE_T__", "5");
   define_macro("__SIZE_TYPE__", "unsigned int");
   define_macro("__CHAR_BIT__", "6");
+  define_macro("__MIXCC__", "1");
   define_macro("__MIX__", "1");
   define_macro("__STDC_HOSTED__", "0");
   strarray_push(&include_paths, format("%s/mix-include", dirname(strdup(argv[0]))));

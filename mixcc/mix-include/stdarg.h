@@ -1,6 +1,11 @@
 #ifndef MIX_STDARG_H
 #define MIX_STDARG_H
 
+// Just to silence the clang check
+#ifndef __MIXCC__
+#define __va_area__ ((int*)0)
+#endif
+
 typedef int *va_list;
 
 #define va_start(ap, last) ((ap) = __va_area__)
