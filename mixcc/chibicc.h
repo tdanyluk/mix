@@ -134,6 +134,7 @@ struct Obj {
 #ifdef MIX_TARGET
   bool mix_static_local;
   bool mix_dead_unroll_index;
+  Obj *mix_owner;
 #endif
 
   // Local variable

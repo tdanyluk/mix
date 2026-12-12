@@ -37,6 +37,8 @@ function and braced block boundaries, `else` clauses, and numbered C source
 lines as comments. Block endings use the line number of the closing brace.
 Static data comments show each variable's resolved type and name without its
 initializer or surrounding statement.
+Each function's private and block-scope static storage appears immediately
+before its generated code; file-scope objects remain in the global data area.
 `#include <mix.h>`
 provides the MIX builtins. Constant labels reflect their value when it fits in
 a ten-character MIXAL symbol; larger values use generated labels. Functions,

@@ -3430,7 +3430,14 @@ static bool used_static_local(Obj *var, char *body) {
 }
 
 static bool used_global(Obj *var, char *body) {
-  return !optimize || !var->is_static || uses_operand(body, object_label(var));
+  return (!var->mix_owner || var->mix_owner->is_live) &&
+         (!optimize || !var->is_static || uses_operand(body, object_label(var)));
+}
+
+static void emit_storage(FILE *out, Obj *var) {
+  if (var->tok)
+    variable_comment(out, var);
+  fprintf(out, "%s      ORIG *+%d\n", object_label(var), (var->ty->size + 4) / 5);
 }
 
 static void reset_codegen(void) {
@@ -3484,6 +3491,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     error("open_memstream: %s", strerror(errno));
   long starts[4000];
   MixFunction mix_functions[4000] = {0};
+  Obj *function_objects[4000];
   int functions = 0;
   for (Obj *fn = program; fn; fn = fn->next)
     if (fn->is_function && fn->is_definition && fn->is_live) {
@@ -3493,6 +3501,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
       starts[functions] = ftell(code);
       bool direct = direct_main && !strcmp(fn->name, "main");
       function(fn);
+      function_objects[functions] = fn;
       MixFunction *mf = &mix_functions[functions++];
       mf->entry = direct ? "START" : object_label(fn);
       mf->keeps_i5 = direct;
@@ -3517,11 +3526,16 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     for (int i = 0; i < functions; i++)
       mix_functions[i].text = strndup(body + starts[i], starts[i + 1] - starts[i]);
     mix_optimize_program(mix_functions, functions);
+    long tail = starts[functions];
     for (int i = 0; i < functions; i++) {
+      fflush(stream);
+      starts[i] = ftell(stream);
       fputs(mix_functions[i].text, stream);
       free(mix_functions[i].text);
     }
-    fputs(body + starts[functions], stream);
+    fflush(stream);
+    starts[functions] = ftell(stream);
+    fputs(body + tail, stream);
     if (fclose(stream))
       error("closing code buffer: %s", strerror(errno));
     free(body);
@@ -3584,21 +3598,11 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     fprintf(out, "%s      CON %ld\n", c->name, c->value);
   last_source_line = NULL;
   for (Obj *v = program; v; v = v->next) {
-    if (v->is_function || !v->is_definition || v->init_data || !used_global(v, body))
+    if (v->is_function || !v->is_definition || v->init_data ||
+        v->mix_owner || !used_global(v, body))
       continue;
-    int words = (v->ty->size + 4) / 5;
-    if (v->tok)
-      variable_comment(out, v);
-    fprintf(out, "%s      ORIG *+%d\n", object_label(v), words);
+    emit_storage(out, v);
   }
-  for (Obj *fn = program; fn; fn = fn->next)
-    if (fn->is_function && fn->is_definition)
-      for (Obj *v = fn->locals; v; v = v->next)
-        if (v->mix_static_local && used_static_local(v, body)) {
-          if (v->tok)
-            variable_comment(out, v);
-          fprintf(out, "%s      ORIG *+%d\n", object_label(v), (v->ty->size + 4) / 5);
-        }
   fprintf(out, "* BEGIN PROGRAM CODE\n");
   if (needs_startup) {
     fprintf(out, "%s   ENT6 %d\n", direct_main ? "BOOT" : "START", image_start - 1);
@@ -3611,7 +3615,21 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
     if (!direct_main)
       fprintf(out, "        HLT\n");
   }
-  if (fwrite(body, 1, len, out) != len)
+  for (int i = 0; i < functions; i++) {
+    Obj *fn = function_objects[i];
+    for (Obj *v = program; v; v = v->next)
+      if (!v->is_function && v->is_definition && !v->init_data &&
+          v->mix_owner == fn && used_global(v, body))
+        emit_storage(out, v);
+    for (Obj *v = fn->locals; v; v = v->next)
+      if (v->mix_static_local && used_static_local(v, body))
+        emit_storage(out, v);
+    size_t size = starts[i + 1] - starts[i];
+    if (fwrite(body + starts[i], 1, size, out) != size)
+      error("writing MIXAL output failed");
+  }
+  size_t tail_size = len - starts[functions];
+  if (fwrite(body + starts[functions], 1, tail_size, out) != tail_size)
     error("writing MIXAL output failed");
   fprintf(out, "        END %s\n", needs_startup && direct_main ? "BOOT" : "START");
   free(body);

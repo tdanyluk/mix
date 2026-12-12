@@ -884,6 +884,10 @@ static Node *declaration(Token **rest, Token *tok, Type *basety, VarAttr *attr) 
     if (attr && attr->is_static) {
       // static local variable
       Obj *var = new_anon_gvar(ty);
+#ifdef MIX_TARGET
+      var->mix_owner = current_fn;
+      var->tok = ty->name;
+#endif
       push_scope(get_ident(ty->name))->var = var;
       if (equal(tok, "="))
 #ifdef MIX_TARGET

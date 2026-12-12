@@ -138,6 +138,33 @@ run parameter-slots 0000000001
 run static-leaf 0000000001
 run unused-static 0000000001
 run unused-static-vars 0000000001
+run storage-layout 0000000001
+for opt in default -O1 -O2; do
+  if [ "$opt" = default ]; then
+    ./mixcc test-mix/storage-layout.c > "$tmp/test-program.mixal"
+  else
+    ./mixcc "$opt" test-mix/storage-layout.c > "$tmp/test-program.mixal"
+  fi
+  if ! awk -v opt="$opt" '
+    /^\* BEGIN PROGRAM CODE$/ { code = 1 }
+    /^\* [0-9]+: int first_state\[2\];$/ { first_state = code }
+    /^\* [0-9]+: int second_state\[3\];$/ { second_state = code }
+    /^\* [0-9]+: int first_local;$/ { first_local = code }
+    /^\* [0-9]+: int second_local;$/ { second_local = code }
+    /^\* [0-9]+: int first\(void\) \{$/ {
+      if (!first_state || second_state || (opt != "default" && !first_local)) exit 1
+      first_found = 1; first_state = first_local = 0
+    }
+    /^\* [0-9]+: int second\(void\) \{$/ {
+      if (!second_state || first_state || (opt != "default" && !second_local)) exit 1
+      second_found = 1; second_state = second_local = 0
+    }
+    END { if (!first_found || !second_found) exit 1 }
+  ' "$tmp/test-program.mixal"; then
+    echo "storage-layout ($opt): function storage is not adjacent to its function" >&2
+    exit 1
+  fi
+done
 ./mixcc test-mix/unused-static-vars.c > "$tmp/test-program.mixal"
 for size in 17 19 23 29 31; do
   if ! grep -Eq " ORIG \\*\\+$size\$" "$tmp/test-program.mixal"; then
@@ -384,7 +411,11 @@ if ! grep -Eq '^NAMEWITHUN +ORIG ' "$tmp/test-program.mixal" ||
 fi
 run declaration-comments 0000000006
 ./mixcc -O1 test-mix/declaration-comments.c > "$tmp/test-program.mixal"
-awk '/^\* BEGIN PROGRAM CODE$/ { exit } { print }' "$tmp/test-program.mixal" > "$tmp/test-expected"
+awk '
+  /^\* [0-9]+:/ { comment = $0; next }
+  /^[A-Z0-9]+ +ORIG \*\+[0-9]+$/ { if (comment != "") print comment; comment = ""; next }
+  { comment = "" }
+' "$tmp/test-program.mixal" > "$tmp/test-expected"
 for declaration in \
   '5: int first[2];' '5: int second[3];' '6: char plain[6];' \
   '7: unsigned char letters[6];' '8: int (*matrix_ptr)[2];' \
@@ -752,7 +783,7 @@ run simple-square 0000000144
 ./mixcc -O1 test-mix/simple-square.c > "$tmp/test-program.mixal"
 instructions=$(awk '/^\* BEGIN PROGRAM CODE$/ { inside = 1; next }
   /^LIMIT |^ *END / { inside = 0 }
-  inside && $1 !~ /^\*/ && $2 != "EQU" { count++ } END { print count }' "$tmp/test-program.mixal")
+  inside && $1 !~ /^\*/ && $2 != "EQU" && $2 != "ORIG" { count++ } END { print count }' "$tmp/test-program.mixal")
 if [ "$instructions" -gt 12 ] ||
    ! grep -q ' MUL ' "$tmp/test-program.mixal" ||
    ! grep -q ' ENTA 12$' "$tmp/test-program.mixal" ||
