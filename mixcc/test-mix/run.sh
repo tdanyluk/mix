@@ -136,6 +136,18 @@ run bsearch-large 0000000001
 run bsearch-reentrant 0000000001
 run parameter-slots 0000000001
 run static-leaf 0000000001
+run unused-static 0000000001
+./mixcc test-mix/unused-static.c > "$tmp/test-program.mixal"
+if ! grep -Fq 'static int unused(void)' "$tmp/test-program.mixal"; then
+  echo "unused-static: default compilation should retain static functions" >&2
+  exit 1
+fi
+./mixcc -O1 test-mix/unused-static.c > "$tmp/test-program.mixal"
+if grep -Fq 'static int unused(void)' "$tmp/test-program.mixal" ||
+   ! grep -Fq 'static int used(void)' "$tmp/test-program.mixal"; then
+  echo "unused-static: -O1 should remove only unreferenced static functions" >&2
+  exit 1
+fi
 ./mixcc -O1 test-mix/static-leaf.c > "$tmp/test-program.mixal"
 if ! awk '
   /^\* BEGIN PROGRAM CODE$/ { code = 1 }

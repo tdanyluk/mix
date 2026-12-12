@@ -162,6 +162,7 @@ struct Obj {
   // Static inline function
   bool is_live;
   bool is_root;
+  bool is_global_ref;
   StringArray refs;
 };
 
@@ -302,6 +303,7 @@ struct Node {
 Node *new_cast(Node *expr, Type *ty);
 int64_t const_expr(Token **rest, Token *tok);
 Obj *parse(Token *tok);
+void mix_remove_unused_static_functions(Obj *prog);
 
 //
 // type.c

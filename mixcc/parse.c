@@ -3303,8 +3303,10 @@ static Node *primary(Token **rest, Token *tok) {
     if (sc && sc->var && sc->var->is_function) {
       if (current_fn)
         strarray_push(&current_fn->refs, sc->var->name);
-      else
+      else {
         sc->var->is_root = true;
+        sc->var->is_global_ref = true;
+      }
     }
 
     if (sc) {
@@ -3413,6 +3415,16 @@ static void mark_live(Obj *var) {
     if (fn)
       mark_live(fn);
   }
+}
+
+void mix_remove_unused_static_functions(Obj *prog) {
+  for (Obj *fn = prog; fn; fn = fn->next)
+    if (fn->is_function)
+      fn->is_live = false;
+
+  for (Obj *fn = prog; fn; fn = fn->next)
+    if (fn->is_function && (!fn->is_static || fn->is_global_ref))
+      mark_live(fn);
 }
 
 static Token *function(Token *tok, Type *basety, VarAttr *attr) {

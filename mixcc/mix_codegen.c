@@ -3586,5 +3586,7 @@ static void mix_codegen_pass(Obj *prog, FILE *out, bool enable_optimization,
 }
 
 void mix_codegen(Obj *prog, FILE *out, int optimization_level) {
+  if (optimization_level >= 1)
+    mix_remove_unused_static_functions(prog);
   mix_codegen_pass(prog, out, optimization_level >= 1, optimization_level >= 2);
 }
